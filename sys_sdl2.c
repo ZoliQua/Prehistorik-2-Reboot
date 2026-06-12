@@ -218,6 +218,9 @@ static void sdl2_set_palette_color(int i, const uint8_t *colors) {
 	_screen_palette[i] = SDL_MapRGB(_fmt, r, g, b);
 }
 
+static void render_frame();
+static void render_sprites();
+
 static void fade_palette_helper(int in) {
 	SDL_SetRenderDrawBlendMode(_renderer, SDL_BLENDMODE_BLEND);
 	SDL_Rect r;
@@ -229,8 +232,7 @@ static void fade_palette_helper(int in) {
 			alpha = 255 - alpha;
 		}
 		SDL_SetRenderDrawColor(_renderer, 0, 0, 0, alpha);
-		SDL_RenderClear(_renderer);
-		SDL_RenderCopy(_renderer, _texture, 0, 0);
+		render_frame();
 		SDL_RenderFillRect(_renderer, &r);
 		SDL_RenderPresent(_renderer);
 		SDL_Delay(30);
@@ -250,37 +252,28 @@ static void sdl2_fade_out_palette() {
 }
 
 static void sdl2_transition_screen(enum sys_transition_e type, bool open) {
-	const int step_w = _screen_w / FADE_STEPS;
-	const int step_h = _screen_h / FADE_STEPS;
-	SDL_Rect r;
-	r.x = 0;
-	r.w = 0;
-	r.y = 0;
-	r.h = (type == TRANSITION_CURTAIN) ? _screen_h : 0;
-	do {
+	SDL_SetRenderDrawColor(_renderer, 0, 0, 0, 255);
+	for (int i = 0; i <= FADE_STEPS; ++i) {
+		const int step = open ? i : (FADE_STEPS - i);
+		SDL_Rect r;
+		r.w = _screen_w * step / FADE_STEPS;
+		r.h = (type == TRANSITION_CURTAIN) ? _screen_h : (_screen_h * step / FADE_STEPS);
 		r.x = (_screen_w - r.w) / 2;
-		if (r.x < 0) {
-			r.x = 0;
-		}
-		r.w += step_w;
-		if (r.x + r.w > _screen_w) {
-			r.w = _screen_w - r.x;
-		}
-		if (type == TRANSITION_SQUARE) {
-			r.y = (_screen_h - r.h) / 2;
-			if (r.y < 0) {
-				r.y = 0;
-			}
-			r.h += step_h;
-			if (r.y + r.h > _screen_h) {
-				r.h = _screen_h - r.y;
-			}
-		}
+		r.y = (_screen_h - r.h) / 2;
 		SDL_RenderClear(_renderer);
-		SDL_RenderCopy(_renderer, _texture, &r, &r);
+		if (r.w > 0 && r.h > 0) {
+			SDL_RenderCopy(_renderer, _texture, &r, &r);
+			SDL_Rect clip;
+			if (SDL_IntersectRect(&r, &_sprites_cliprect, &clip)) {
+				const SDL_Rect saved = _sprites_cliprect;
+				_sprites_cliprect = clip;
+				render_sprites();
+				_sprites_cliprect = saved;
+			}
+		}
 		SDL_RenderPresent(_renderer);
 		SDL_Delay(30);
-	} while (r.x > 0 && (type == TRANSITION_CURTAIN || r.y > 0));
+	}
 }
 
 static void sdl2_copy_bitmap(const uint8_t *p, int w, int h) {
@@ -316,16 +309,7 @@ static void sdl2_copy_bitmap(const uint8_t *p, int w, int h) {
 	SDL_UpdateTexture(_texture, 0, _screen_buffer, _screen_w * sizeof(uint32_t));
 }
 
-static void sdl2_update_screen() {
-	SDL_Rect r;
-	r.x = _shake_dx;
-	r.y = _shake_dy;
-	r.w = _screen_w;
-	r.h = _screen_h;
-	SDL_RenderClear(_renderer);
-	SDL_RenderCopy(_renderer, _texture, 0, &r);
-
-	// sprites
+static void render_sprites() {
 	SDL_RenderSetClipRect(_renderer, &_sprites_cliprect);
 	for (int i = 0; i < _sprites_count; ++i) {
 		const struct sprite_t *spr = &_sprites[i];
@@ -345,7 +329,39 @@ static void sdl2_update_screen() {
 		}
 	}
 	SDL_RenderSetClipRect(_renderer, 0);
+}
 
+static void render_frame() {
+	SDL_Rect r;
+	r.x = _shake_dx;
+	r.y = _shake_dy;
+	r.w = _screen_w;
+	r.h = _screen_h;
+	SDL_RenderClear(_renderer);
+	SDL_RenderCopy(_renderer, _texture, 0, &r);
+	render_sprites();
+}
+
+static void sdl2_update_screen() {
+	render_frame();
+	SDL_RenderPresent(_renderer);
+}
+
+static void render_pause_overlay() {
+	render_frame();
+	SDL_SetRenderDrawBlendMode(_renderer, SDL_BLENDMODE_BLEND);
+	SDL_SetRenderDrawColor(_renderer, 0, 0, 0, 160);
+	SDL_Rect r = { 0, 0, _screen_w, _screen_h };
+	SDL_RenderFillRect(_renderer, &r);
+	/* pause icon: two vertical bars */
+	const int bar_w = _screen_w / 53;
+	const int bar_h = _screen_h / 8;
+	const int gap = bar_w;
+	SDL_SetRenderDrawColor(_renderer, 255, 255, 255, 220);
+	SDL_Rect bar = { (_screen_w - gap) / 2 - bar_w, (_screen_h - bar_h) / 2, bar_w, bar_h };
+	SDL_RenderFillRect(_renderer, &bar);
+	bar.x = (_screen_w + gap) / 2;
+	SDL_RenderFillRect(_renderer, &bar);
 	SDL_RenderPresent(_renderer);
 }
 
@@ -354,8 +370,26 @@ static void sdl2_shake_screen(int dx, int dy) {
 	_shake_dy = dy;
 }
 
-static void handle_keyevent(int keysym, bool keydown, struct input_t *input, bool *paused) {
-	switch (keysym) {
+static void toggle_fullscreen() {
+	const uint32_t flags = SDL_GetWindowFlags(_window) & SDL_WINDOW_FULLSCREEN_DESKTOP;
+	SDL_SetWindowFullscreen(_window, flags ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+}
+
+static void handle_keyevent(const SDL_Keysym *keysym, bool keydown, bool repeat, struct input_t *input, bool *paused) {
+	if (keydown && !repeat) {
+		const bool alt_enter = (keysym->sym == SDLK_RETURN) && (keysym->mod & KMOD_ALT) != 0;
+		const bool gui_f = (keysym->sym == SDLK_f) && (keysym->mod & KMOD_GUI) != 0;
+		if (alt_enter || gui_f) {
+			toggle_fullscreen();
+			return;
+		}
+		if (keysym->sym >= SDLK_0 && keysym->sym <= SDLK_9) {
+			input->hex = '0' + (keysym->sym - SDLK_0);
+		} else if (keysym->sym >= SDLK_a && keysym->sym <= SDLK_f) {
+			input->hex = 'A' + (keysym->sym - SDLK_a);
+		}
+	}
+	switch (keysym->sym) {
 	case SDLK_LEFT:
 		if (keydown) {
 			input->direction |= INPUT_DIRECTION_LEFT;
@@ -393,8 +427,8 @@ static void handle_keyevent(int keysym, bool keydown, struct input_t *input, boo
 		input->jump = keydown;
 		break;
 	case SDLK_ESCAPE:
-		if (keydown) {
-			g_sys.input.quit = true;
+		if (!repeat) {
+			input->escape = keydown;
 		}
 		break;
 	case SDLK_1:
@@ -405,6 +439,11 @@ static void handle_keyevent(int keysym, bool keydown, struct input_t *input, boo
 		break;
 	case SDLK_3:
 		input->digit3 = keydown;
+		break;
+	case SDLK_BACKSPACE:
+		if (keydown && !repeat) {
+			input->hex = 0x7F;
+		}
 		break;
 	case SDLK_p:
 		if (!keydown) {
@@ -553,10 +592,10 @@ static int handle_event(const SDL_Event *ev, bool *paused) {
 		}
 		break;
 	case SDL_KEYUP:
-		handle_keyevent(ev->key.keysym.sym, 0, &g_sys.input, paused);
+		handle_keyevent(&ev->key.keysym, 0, ev->key.repeat != 0, &g_sys.input, paused);
 		break;
 	case SDL_KEYDOWN:
-		handle_keyevent(ev->key.keysym.sym, 1, &g_sys.input, paused);
+		handle_keyevent(&ev->key.keysym, 1, ev->key.repeat != 0, &g_sys.input, paused);
 		break;
 	case SDL_CONTROLLERDEVICEADDED:
 		if (!_controller) {
@@ -631,6 +670,7 @@ static void sdl2_process_events() {
 		if (!paused) {
 			break;
 		}
+		render_pause_overlay();
 		SDL_Delay(100);
 	}
 }

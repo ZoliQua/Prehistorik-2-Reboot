@@ -19,9 +19,11 @@
 struct input_t {
 	uint8_t direction;
 	bool quit;
+	bool escape;
 	bool space;
 	bool jump;
 	bool digit1, digit2, digit3;
+	char hex; /* last pressed 0-9A-F key, consumed by the game */
 };
 
 typedef void (*sys_audio_cb)(void *, uint8_t *data, int len);
