@@ -312,6 +312,7 @@ static void level_draw_tile(int tile_num, int x, int y) {
 }
 
 static void level_update_tilemap() {
+	g_vars.tilemap_frame_flag = true;
 	const uint8_t mask = (g_vars.snow.value >= 20) ? 1 : 3;
 	++g_vars.level_animated_tiles_counter;
 	if ((g_vars.level_animated_tiles_counter & mask) == 0) {
@@ -3237,7 +3238,16 @@ static void level_wait() {
 
 static void level_sync() {
 	g_sys.copy_bitmap(g_res.vga, GAME_SCREEN_W, GAME_SCREEN_H);
-	g_sys.update_screen();
+	if (g_vars.transition_open_pending) {
+		if (g_vars.tilemap_frame_flag) {
+			g_vars.transition_open_pending = false;
+			g_sys.transition_screen(TRANSITION_CURTAIN, true);
+		}
+		/* keep the screen closed until a full frame has been drawn */
+	} else {
+		g_sys.update_screen();
+	}
+	g_vars.tilemap_frame_flag = false;
 	g_sys.render_clear_sprites();
 	level_wait();
 }
@@ -3904,6 +3914,22 @@ void do_level() {
 	g_vars.monster.type0_hdir = 0;
 	random_reset();
 	while (!g_sys.input.quit) {
+		if (g_sys.input.escape) {
+			g_sys.input.escape = false;
+			/* redraw the frame so the fade out includes the sprites */
+			level_update_tilemap();
+			level_draw_panel();
+			level_draw_orbs();
+			level_draw_objects();
+			level_draw_front_tiles();
+			level_draw_flies();
+			level_draw_snow();
+			g_sys.copy_bitmap(g_res.vga, GAME_SCREEN_W, GAME_SCREEN_H);
+			g_sys.fade_out_palette();
+			g_sys.render_clear_sprites();
+			play_music(3);
+			return;
+		}
 		level_update_objects_hit_animation();
 		level_update_objects_axe();
 		level_update_objects_monsters();

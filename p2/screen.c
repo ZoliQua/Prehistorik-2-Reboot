@@ -219,9 +219,12 @@ void video_load_front_tiles() {
 }
 
 void video_transition_close() {
+	g_sys.transition_screen(TRANSITION_CURTAIN, false);
 }
 
 void video_transition_open() {
+	/* deferred to the next level_sync() with a fully drawn frame */
+	g_vars.transition_open_pending = true;
 }
 
 void video_load_sprites() {

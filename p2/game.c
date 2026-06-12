@@ -25,6 +25,10 @@ static void wait_input(int timeout) {
 		if (g_sys.input.quit || g_sys.input.space) {
 			break;
 		}
+		if (g_sys.input.escape) { /* skip the screen */
+			g_sys.input.escape = false;
+			break;
+		}
 		g_sys.sleep(20);
 	}
 }
@@ -202,23 +206,108 @@ static void do_menu2() {
 	}
 }
 
+static void code_screen_draw(const char *code, int len, const char *msg) {
+	video_clear();
+	video_draw_string(0x960, 12, "ENTER LEVEL CODE");
+	if (len > 0) {
+		char str[5];
+		memcpy(str, code, len);
+		str[len] = 0;
+		video_draw_string(0xFA0, 18, str);
+	}
+	if (msg) {
+		video_draw_string(0x1450, (40 - strlen(msg)) / 2, msg);
+	}
+	video_draw_string(0x1A90, 11, "PRESS ESC TO QUIT");
+	g_sys.copy_bitmap(g_res.vga, 320, 200);
+}
+
+static bool do_code_screen() {
+	play_music(1); /* CODE.TRK */
+	g_sys.set_screen_palette(credits_palette_data, 0, 16, 6);
+	char code[4];
+	int len = 0;
+	code_screen_draw(code, len, 0);
+	g_sys.fade_in_palette();
+	g_sys.input.hex = 0;
+	while (!g_sys.input.quit) {
+		g_sys.process_events();
+		if (g_sys.input.escape) {
+			g_sys.input.escape = false;
+			g_sys.fade_out_palette();
+			return false;
+		}
+		const char chr = g_sys.input.hex;
+		if (chr != 0) {
+			g_sys.input.hex = 0;
+			if (chr == 0x7F) { /* backspace */
+				if (len > 0) {
+					--len;
+				}
+			} else if (len < 4) {
+				code[len++] = chr;
+			}
+			if (len == 4) {
+				uint16_t value = 0;
+				for (int i = 0; i < 4; ++i) {
+					value = (value << 4) | ((code[i] <= '9') ? (code[i] - '0') : (code[i] - 'A' + 10));
+				}
+				int level_num = -1;
+				for (int i = 0; i < 16; ++i) {
+					/* same generator as load_level_data_init_password_items (expert mode) */
+					if (random_get_number3(i + 10) == value) {
+						level_num = i;
+						break;
+					}
+				}
+				if (level_num >= 0) {
+					g_vars.level_num = level_num;
+					code_screen_draw(code, len, "GOOD CODE");
+					g_sys.update_screen();
+					wait_input(70);
+					g_sys.fade_out_palette();
+					return true;
+				}
+				code_screen_draw(code, len, "WRONG CODE");
+				g_sys.update_screen();
+				wait_input(70);
+				len = 0;
+			}
+			code_screen_draw(code, len, 0);
+			g_sys.update_screen();
+		}
+		g_sys.sleep(20);
+	}
+	return false;
+}
+
 static bool do_menu() {
-	uint8_t *data = load_file("MENU.SQZ");
-	if (data) {
+	for (;;) {
+		uint8_t *data = load_file("MENU.SQZ");
+		if (!data) {
+			return false;
+		}
 		g_sys.set_screen_palette(data, 0, 256, 6);
 		update_screen_img(data + 768, 0);
 		g_sys.fade_in_palette();
 		free(data);
+		bool code_screen = false;
 		const uint32_t start = g_sys.get_timestamp();
 		while (!g_sys.input.quit) {
 			update_input();
+			if (g_sys.input.escape) {
+				g_sys.input.escape = false;
+				g_sys.input.quit = true;
+				break;
+			}
 			if (g_sys.input.digit1 || g_sys.input.space) {
 				g_sys.input.space = 0;
 				g_sys.fade_out_palette();
-				break;
+				return false;
 			}
 			if (g_sys.input.digit2 || g_vars.input.key_down) {
 				g_sys.fade_out_palette();
+				code_screen = true;
 				break;
 			}
 			g_sys.sleep(30);
@@ -227,8 +316,17 @@ static bool do_menu() {
 				return true;
 			}
 		}
+		if (g_sys.input.quit) {
+			return false;
+		}
+		if (code_screen) {
+			if (do_code_screen()) {
+				return false; /* start the game at the level matching the code */
+			}
+			play_music(3);
+		}
+		/* code entry cancelled, show the menu again */
 	}
-	return false;
 }
 
 static void do_photos_screen() {

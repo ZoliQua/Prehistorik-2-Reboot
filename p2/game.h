@@ -137,6 +137,9 @@ struct vars_t {
 	uint8_t level_completed_flag;
 	uint8_t restart_level_flag;
 
+	bool transition_open_pending;
+	bool tilemap_frame_flag;
+
 	uint16_t level_draw_counter;
 
 	uint8_t shake_screen_counter;
