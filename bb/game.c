@@ -23,6 +23,10 @@ struct vars_t g_vars;
 
 void update_input() {
 	g_sys.process_events();
+	if (g_sys.input.escape) { /* keep Escape quitting the game */
+		g_sys.input.escape = false;
+		g_sys.input.quit = true;
+	}
 	g_vars.inp_key_left  = ((g_sys.input.direction & INPUT_DIRECTION_LEFT) != 0);
 	g_vars.inp_key_right = ((g_sys.input.direction & INPUT_DIRECTION_RIGHT) != 0);
 	g_vars.inp_key_up    = ((g_sys.input.direction & INPUT_DIRECTION_UP) != 0);
