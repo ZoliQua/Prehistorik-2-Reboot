@@ -7,3 +7,9 @@
 - `src/main_web.c` – entry point (p2 only). Args: `--level= --width= --cheats= --jumpbutton --dosscroll`.
 - Engine sources are used unmodified from `../blues`.
 - URL `?autostart` skips the start panel (testing).
+
+## libmodplug
+
+`build.sh` expects libmodplug in `third_party/libmodplug` (not tracked here):
+
+    git clone https://github.com/Konstanty/libmodplug web/third_party/libmodplug
