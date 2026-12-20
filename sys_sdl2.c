@@ -963,7 +963,7 @@ static void test_input() {
 	static int enabled = -1;
 	static uint32_t start;
 	if (enabled < 0) {
-		enabled = getenv("BLUES_TEST_INPUT") != 0;
+		enabled = getenv("BLUES_TEST_INPUT") ? atoi(getenv("BLUES_TEST_INPUT")) : 0;
 		start = SDL_GetTicks();
 	}
 	/* BLUES_TEST_KEYS="ms:key,..." presses each key for 150 ms (space, esc, 1-4, up, down, left, right) */
@@ -1018,6 +1018,40 @@ static void test_input() {
 		return;
 	}
 	const uint32_t t = SDL_GetTicks() - start;
+	static uint32_t exit_ms;
+	if (!exit_ms) {
+		const char *e = getenv("BLUES_TEST_EXIT_MS");
+		exit_ms = e ? atoi(e) : 0xFFFFFFFF;
+	}
+	if (t >= exit_ms) {
+		g_sys.input.quit = true;
+		return;
+	}
+	if (enabled == 2 && t >= 30000) { /* random explorer, biased to the right; BLUES_TEST_SEED */
+		static uint32_t seed, next_change;
+		if (!seed) {
+			const char *e = getenv("BLUES_TEST_SEED");
+			seed = (e ? atoi(e) : 1) * 2654435761u + 1;
+		}
+		if (t >= next_change) {
+			seed = seed * 1103515245 + 12345;
+			const uint32_t r = seed >> 8;
+			uint8_t dir = 0;
+			switch (r % 10) {
+			case 0: case 1: dir = INPUT_DIRECTION_LEFT; break;
+			case 2: break;
+			case 3: dir = INPUT_DIRECTION_DOWN; break;
+			default: dir = INPUT_DIRECTION_RIGHT; break;
+			}
+			if ((r >> 4) % 3 == 0) {
+				dir |= INPUT_DIRECTION_UP;
+			}
+			g_sys.input.direction = dir;
+			g_sys.input.space = ((r >> 8) % 4) == 0;
+			next_change = t + 300 + (r >> 12) % 900;
+		}
+		return;
+	}
 	if (t < 30000) {
 		g_sys.input.space = (t % 2000) < 200;
 	} else {
