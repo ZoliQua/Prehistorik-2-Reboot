@@ -14,6 +14,7 @@
 #include <emscripten.h>
 #include "sys.h"
 #include "util.h"
+#include "hd.h"
 
 #define COPPER_BARS_H 80
 #define MAX_SPRITES 256
@@ -27,6 +28,11 @@ struct spritesheet_t {
 	uint32_t *rgba;     /* converted pixels, 0 = transparent */
 	uint8_t color_key;
 	bool update_pal;
+	/* HD: the sheet upscaled by _hd, premultiplied ARGB (the front tiles keep only the alpha) */
+	uint32_t *hd;
+	uint8_t *hd_mask;
+	int hd_scale;
+	uint32_t hd_pal_version;
 };
 
 static struct spritesheet_t _spritesheets[RENDER_SPR_COUNT];
@@ -57,6 +63,10 @@ static int _copper_color_key;
 static uint32_t _copper_palette[COPPER_BARS_H];
 
 static bool _paused;
+/* HD (per element, like the SDL2 backend): scale 1, 2 or 4 */
+static int _hd = 1, _hd_mode = HD_MODE_OFF;
+static uint32_t _pal_version;
+static uint32_t *_argb_bg, *_hd_bg, *_hd_frame, *_hd_out;
 /* diagnostics, read from JavaScript with web_debug() */
 static uint32_t _dbg_polls, _dbg_sleeps, _dbg_last_sleep_ms, _dbg_presents;
 static bool _audio_open;
@@ -82,6 +92,8 @@ static void web_fini() {
 	SDL_Quit();
 }
 
+static void apply_hd_mode(int mode);
+
 static void web_set_screen_size(int w, int h, const char *caption, int scale, const char *filter, bool fullscreen) {
 	assert(_screen_w == 0 && _screen_h == 0);
 	_screen_w = w;
@@ -96,6 +108,7 @@ static void web_set_screen_size(int w, int h, const char *caption, int scale, co
 	_sprites_cliprect.w = w;
 	_sprites_cliprect.h = h;
 	EM_ASM({ if (Module.onScreenSize) Module.onScreenSize($0, $1); }, w, h);
+	apply_hd_mode(EM_ASM_INT({ return Module.getHdMode ? Module.getHdMode() : 0; }));
 }
 
 static uint32_t convert_amiga_color(uint16_t color) {
@@ -106,6 +119,7 @@ static uint32_t convert_amiga_color(uint16_t color) {
 }
 
 static void convert_sheet(struct spritesheet_t *sheet, const uint8_t *src) {
+	++_pal_version;
 	for (int i = 0; i < sheet->w * sheet->h; ++i) {
 		const uint8_t c = src[i];
 		sheet->rgba[i] = (c == sheet->color_key) ? 0 : _sheet_palette[c];
@@ -207,7 +221,164 @@ static void blit_sprites(const struct sys_rect_t *clip) {
 	}
 }
 
+/* RGBA (bytes R,G,B,A) <-> ARGB */
+static inline uint32_t to_argb(uint32_t c) {
+	return (c & 0xFF00FF00u) | ((c & 255) << 16) | ((c >> 16) & 255);
+}
+
+static void build_hd_sheet(struct spritesheet_t *sheet, int spr_type) {
+	const int S = _hd;
+	if (sheet->hd && sheet->hd_scale == S && (sheet->hd_pal_version == _pal_version || !sheet->update_pal)) {
+		return;
+	}
+	if (sheet->hd_mask && sheet->hd_scale == S) {
+		return; /* the mask does not depend on the palette */
+	}
+	free(sheet->hd);
+	free(sheet->hd_mask);
+	sheet->hd = 0;
+	sheet->hd_mask = 0;
+	sheet->hd_scale = S;
+	sheet->hd_pal_version = _pal_version;
+	const bool tiles = (spr_type == RENDER_SPR_FG);
+	const int W = sheet->w * S, H = sheet->h * S;
+	uint32_t *pixels = (uint32_t *)calloc(W * H, sizeof(uint32_t));
+	enum { PAD = 2 };
+	int max_w = 0, max_h = 0;
+	for (int n = 0; n < sheet->count; ++n) {
+		max_w = MAX(max_w, sheet->r[n].w);
+		max_h = MAX(max_h, sheet->r[n].h);
+	}
+	const int tw = max_w + 2 * PAD, th = max_h + 2 * PAD;
+	uint32_t *tmp = (uint32_t *)malloc(tw * th * sizeof(uint32_t));
+	uint32_t *tmp2 = (uint32_t *)malloc(tw * th * S * S * sizeof(uint32_t));
+	if (!pixels || !tmp || !tmp2) {
+		free(pixels); free(tmp); free(tmp2);
+		return;
+	}
+	for (int n = 0; n < sheet->count; ++n) {
+		const struct sys_rect_t *r = &sheet->r[n];
+		if (r->w <= 0 || r->h <= 0) {
+			continue;
+		}
+		const int sw = r->w + 2 * PAD, sh = r->h + 2 * PAD;
+		memset(tmp, 0, sw * sh * sizeof(uint32_t));
+		for (int y = 0; y < sh; ++y) {
+			int sy = y - PAD;
+			if (tiles) {
+				sy = MAX(0, MIN(sy, r->h - 1));
+			} else if (sy < 0 || sy >= r->h) {
+				continue;
+			}
+			for (int x = 0; x < sw; ++x) {
+				int sx = x - PAD;
+				if (tiles) {
+					sx = MAX(0, MIN(sx, r->w - 1));
+				} else if (sx < 0 || sx >= r->w) {
+					continue;
+				}
+				const uint32_t c = sheet->rgba[(r->y + sy) * sheet->w + r->x + sx];
+				tmp[y * sw + x] = tiles ? (c ? 0xFFFFFFFF : 0) : to_argb(c);
+			}
+		}
+		hd_scale(tmp, sw, sh, sw, tmp2, sw * S, S);
+		for (int y = 0; y < r->h * S; ++y) {
+			memcpy(pixels + (r->y * S + y) * W + r->x * S, tmp2 + (y + S * PAD) * sw * S + S * PAD, r->w * S * sizeof(uint32_t));
+		}
+	}
+	free(tmp);
+	free(tmp2);
+	if (tiles) {
+		sheet->hd_mask = (uint8_t *)malloc(W * H);
+		for (int i = 0; sheet->hd_mask && i < W * H; ++i) {
+			sheet->hd_mask[i] = pixels[i] >> 24;
+		}
+		free(pixels);
+	} else {
+		sheet->hd = pixels;
+	}
+}
+
+static inline uint32_t blend_premul(uint32_t d, uint32_t s) {
+	const uint32_t a = s >> 24;
+	if (a == 255) {
+		return s;
+	}
+	const uint32_t ia = 255 - a;
+	uint32_t r = ((s >> 16) & 255) + (((d >> 16) & 255) * ia + 127) / 255;
+	uint32_t g = ((s >> 8) & 255) + (((d >> 8) & 255) * ia + 127) / 255;
+	uint32_t b = (s & 255) + ((d & 255) * ia + 127) / 255;
+	return 0xFF000000u | (MIN(r, 255) << 16) | (MIN(g, 255) << 8) | MIN(b, 255);
+}
+
+/* HD frame: the background upscaled, the sprites upscaled one by one, the front tiles taken from
+ * the upscaled background through their upscaled mask */
+static void compose_frame_hd() {
+	const int S = _hd, W = _screen_w * S, H = _screen_h * S;
+	for (int i = 0; i < _screen_w * _screen_h; ++i) {
+		_argb_bg[i] = to_argb(_background[i]);
+	}
+	hd_scale(_argb_bg, _screen_w, _screen_h, _screen_w, _hd_bg, W, S);
+	const int sdx = _shake_dx * S, sdy = _shake_dy * S;
+	for (int y = 0; y < H; ++y) {
+		const int sy = y - sdy;
+		uint32_t *dst = _hd_frame + y * W;
+		if (sy < 0 || sy >= H) {
+			memset(dst, 0, W * sizeof(uint32_t));
+			continue;
+		}
+		for (int x = 0; x < W; ++x) {
+			const int sx = x - sdx;
+			dst[x] = (sx < 0 || sx >= W) ? 0xFF000000u : _hd_bg[sy * W + sx];
+		}
+	}
+	const int cx0 = MAX(_sprites_cliprect.x, 0) * S, cy0 = MAX(_sprites_cliprect.y, 0) * S;
+	const int cx1 = MIN(_sprites_cliprect.x + _sprites_cliprect.w, _screen_w) * S;
+	const int cy1 = MIN(_sprites_cliprect.y + _sprites_cliprect.h, _screen_h) * S;
+	for (int i = 0; i < _sprites_count; ++i) {
+		const struct sprite_t *spr = &_sprites[i];
+		struct spritesheet_t *sheet = &_spritesheets[spr->sheet];
+		if (!sheet->rgba || spr->num >= sheet->count) {
+			continue;
+		}
+		build_hd_sheet(sheet, spr->sheet);
+		const struct sys_rect_t *r = &sheet->r[spr->num];
+		const int dx = (spr->x + _shake_dx) * S, dy = (spr->y + _shake_dy) * S;
+		const int rw = r->w * S, rh = r->h * S;
+		const int x0 = MAX(dx, cx0), y0 = MAX(dy, cy0);
+		const int x1 = MIN(dx + rw, cx1), y1 = MIN(dy + rh, cy1);
+		for (int y = y0; y < y1; ++y) {
+			uint32_t *dst = _hd_frame + y * W;
+			for (int x = x0; x < x1; ++x) {
+				const int sx = spr->xflip ? (rw - 1 - (x - dx)) : (x - dx);
+				const int offset = (r->y * S + (y - dy)) * sheet->w * S + r->x * S + sx;
+				if (sheet->hd_mask) {
+					const uint32_t a = sheet->hd_mask[offset];
+					const int by = y - sdy, bx = x - sdx;
+					if (a && by >= 0 && by < H && bx >= 0 && bx < W) {
+						const uint32_t c = _hd_bg[by * W + bx];
+						const uint32_t s = (a << 24) | ((((c >> 16) & 255) * a / 255) << 16) | ((((c >> 8) & 255) * a / 255) << 8) | ((c & 255) * a / 255);
+						dst[x] = blend_premul(dst[x], s);
+					}
+				} else if (sheet->hd) {
+					const uint32_t c = sheet->hd[offset];
+					if (c >> 24) {
+						dst[x] = blend_premul(dst[x], c);
+					}
+				}
+			}
+		}
+	}
+	for (int i = 0; i < W * H; ++i) {
+		_hd_out[i] = to_argb(_hd_frame[i]) | 0xFF000000u; /* the swap is its own inverse */
+	}
+}
+
 static void compose_frame() {
+	if (_hd > 1) {
+		compose_frame_hd();
+		return;
+	}
 	/* background, offset by the screen shake */
 	const uint32_t black = rgba(0, 0, 0);
 	for (int y = 0; y < _screen_h; ++y) {
@@ -227,13 +398,17 @@ static void compose_frame() {
 }
 
 /* darken: 0 = unchanged, 255 = black */
+static uint32_t *out_frame() {
+	return (_hd > 1) ? _hd_out : _frame;
+}
+
 static void darken_frame(int alpha) {
 	if (alpha <= 0) {
 		return;
 	}
 	const int k = 255 - alpha;
-	uint8_t *p = (uint8_t *)_frame;
-	for (int i = 0; i < _screen_w * _screen_h; ++i, p += 4) {
+	uint8_t *p = (uint8_t *)out_frame();
+	for (int i = 0; i < _screen_w * _screen_h * _hd * _hd; ++i, p += 4) {
 		p[0] = p[0] * k / 255;
 		p[1] = p[1] * k / 255;
 		p[2] = p[2] * k / 255;
@@ -242,7 +417,7 @@ static void darken_frame(int alpha) {
 
 static void present() {
 	++_dbg_presents;
-	EM_ASM({ if (Module.presentFrame) Module.presentFrame($0, $1, $2); }, _frame, _screen_w, _screen_h);
+	EM_ASM({ if (Module.presentFrame) Module.presentFrame($0, $1, $2); }, out_frame(), _screen_w * _hd, _screen_h * _hd);
 }
 
 
@@ -301,6 +476,7 @@ static void web_fade_out_palette() {
 }
 
 static void web_transition_screen(enum sys_transition_e type, bool open) {
+	const int S = _hd, ow = _screen_w * S, oh = _screen_h * S;
 	for (int i = 0; i <= FADE_STEPS; ++i) {
 		const int step = open ? i : (FADE_STEPS - i);
 		struct sys_rect_t r;
@@ -308,22 +484,21 @@ static void web_transition_screen(enum sys_transition_e type, bool open) {
 		r.h = (type == TRANSITION_CURTAIN) ? _screen_h : (_screen_h * step / FADE_STEPS);
 		r.x = (_screen_w - r.w) / 2;
 		r.y = (_screen_h - r.h) / 2;
-		memset(_frame, 0, _screen_w * _screen_h * sizeof(uint32_t));
-		for (int y = r.y; y < r.y + r.h; ++y) {
-			memcpy(_frame + y * _screen_w + r.x, _background + y * _screen_w + r.x, r.w * sizeof(uint32_t));
-		}
-		/* intersect the reveal rectangle with the sprites clipping rectangle */
-		struct sys_rect_t clip;
-		const int x0 = MAX(r.x, _sprites_cliprect.x);
-		const int y0 = MAX(r.y, _sprites_cliprect.y);
-		const int x1 = MIN(r.x + r.w, _sprites_cliprect.x + _sprites_cliprect.w);
-		const int y1 = MIN(r.y + r.h, _sprites_cliprect.y + _sprites_cliprect.h);
-		if (x1 > x0 && y1 > y0) {
-			clip.x = x0; clip.y = y0; clip.w = x1 - x0; clip.h = y1 - y0;
-			const int sdx = _shake_dx, sdy = _shake_dy;
-			_shake_dx = _shake_dy = 0;
-			blit_sprites(&clip);
-			_shake_dx = sdx; _shake_dy = sdy;
+		/* the frame without the screen shake, black outside the reveal rectangle */
+		const int sdx = _shake_dx, sdy = _shake_dy;
+		_shake_dx = _shake_dy = 0;
+		compose_frame();
+		_shake_dx = sdx;
+		_shake_dy = sdy;
+		uint32_t *out = out_frame();
+		const uint32_t black = rgba(0, 0, 0);
+		for (int y = 0; y < oh; ++y) {
+			const bool row_in = (y >= r.y * S && y < (r.y + r.h) * S);
+			for (int x = 0; x < ow; ++x) {
+				if (!row_in || x < r.x * S || x >= (r.x + r.w) * S) {
+					out[y * ow + x] = black;
+				}
+			}
 		}
 		present();
 		web_sleep(30);
@@ -371,15 +546,17 @@ static void render_pause_overlay() {
 	compose_frame();
 	darken_frame(160);
 	/* pause icon: two vertical bars */
-	const int bar_w = MAX(_screen_w / 53, 2);
-	const int bar_h = _screen_h / 8;
+	const int ow = _screen_w * _hd, oh = _screen_h * _hd;
+	uint32_t *out = out_frame();
+	const int bar_w = MAX(ow / 53, 2);
+	const int bar_h = oh / 8;
 	const int gap = bar_w;
-	const int y0 = (_screen_h - bar_h) / 2;
-	const int xs[2] = { (_screen_w - gap) / 2 - bar_w, (_screen_w + gap) / 2 };
+	const int y0 = (oh - bar_h) / 2;
+	const int xs[2] = { (ow - gap) / 2 - bar_w, (ow + gap) / 2 };
 	for (int b = 0; b < 2; ++b) {
 		for (int y = y0; y < y0 + bar_h; ++y) {
 			for (int x = xs[b]; x < xs[b] + bar_w; ++x) {
-				_frame[y * _screen_w + x] = rgba(230, 230, 230);
+				out[y * ow + x] = rgba(230, 230, 230);
 			}
 		}
 	}
@@ -484,6 +661,8 @@ static void render_unload_sprites(int spr_type) {
 	free(sheet->r);
 	free(sheet->indices);
 	free(sheet->rgba);
+	free(sheet->hd);
+	free(sheet->hd_mask);
 	memset(sheet, 0, sizeof(struct spritesheet_t));
 }
 
@@ -515,16 +694,44 @@ static void print_log(FILE *fp, const char *s) {
 }
 
 /* HD mode = the xBR filter of the page renderer (the page keeps it in its own settings too) */
+static int web_get_hd_modes() {
+	return (1 << HD_MODE_OFF) | (1 << HD_MODE_XBR2) | (1 << HD_MODE_XBR4);
+}
+
+static void apply_hd_mode(int mode) {
+	if (mode < 0 || mode >= HD_MODE_COUNT || (web_get_hd_modes() & (1 << mode)) == 0) {
+		mode = HD_MODE_OFF;
+	}
+	_hd_mode = mode;
+	_hd = (mode == HD_MODE_XBR4) ? 4 : (mode == HD_MODE_XBR2 ? 2 : 1);
+	free(_argb_bg); free(_hd_bg); free(_hd_frame); free(_hd_out);
+	_argb_bg = _hd_bg = _hd_frame = _hd_out = 0;
+	if (_hd > 1 && _screen_w) {
+		const int n = _screen_w * _hd * _screen_h * _hd;
+		_argb_bg = (uint32_t *)malloc(_screen_w * _screen_h * sizeof(uint32_t));
+		_hd_bg = (uint32_t *)malloc(n * sizeof(uint32_t));
+		_hd_frame = (uint32_t *)malloc(n * sizeof(uint32_t));
+		_hd_out = (uint32_t *)malloc(n * sizeof(uint32_t));
+		if (!_argb_bg || !_hd_bg || !_hd_frame || !_hd_out) {
+			_hd = 1;
+			_hd_mode = HD_MODE_OFF;
+		}
+	}
+}
+
+/* HD mode: per element upscaling done here; the page keeps the choice in its settings */
 static void web_set_hd_mode(int mode) {
-	EM_ASM({ if (Module.setHdMode) Module.setHdMode($0); }, mode != HD_MODE_OFF ? 1 : 0);
+	if (mode == _hd_mode) {
+		return;
+	}
+	apply_hd_mode(mode);
+	EM_ASM({ if (Module.setHdMode) Module.setHdMode($0); }, _hd_mode);
+	compose_frame();
+	present();
 }
 
 static int web_get_hd_mode() {
-	return EM_ASM_INT({ return Module.getHdMode ? Module.getHdMode() : 0; }) != 0 ? HD_MODE_XBR2 : HD_MODE_OFF;
-}
-
-static int web_get_hd_modes() {
-	return (1 << HD_MODE_OFF) | (1 << HD_MODE_XBR2);
+	return _hd_mode;
 }
 
 static const char *web_get_pref_path() {

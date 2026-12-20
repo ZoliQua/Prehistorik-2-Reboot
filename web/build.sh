@@ -26,7 +26,7 @@ cp "$MODPLUG/modplug.h" "$OBJ/include/libmodplug/modplug.h"
 
 SRCS=(
 	"$HERE/src/main_web.c" "$HERE/src/sys_web.c"
-	"$BLUES/mixer.c" "$BLUES/util.c"
+	"$BLUES/mixer.c" "$BLUES/util.c" "$BLUES/xbr.c" "$BLUES/hd.c"
 	"$BLUES"/p2/{bosses,game,level,menu_ext,monsters,resource,screen,sound,staticres,unpack}.c
 )
 

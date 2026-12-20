@@ -8,7 +8,7 @@ const KEYS = { LEFT: 0, RIGHT: 1, UP: 2, DOWN: 3, FIRE: 4, JUMP: 5, ESCAPE: 6, D
   LOOK: 10, F1: 11, F2: 12, CTRL: 13, ALT: 14, W: 15, E: 16, D4: 17, LAST: 17 };
 
 const settings = Object.assign({
-  filter: 'xbr', aspect: '4:3', width: 320, jumpButton: false, cheats: 0,
+  filter: 'xbr', hd: 1, aspect: '4:3', width: 320, jumpButton: false, cheats: 0,
 }, JSON.parse(localStorage.getItem('pre2.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('pre2.settings', JSON.stringify(settings));
 
@@ -294,21 +294,21 @@ async function boot() {
   mod = await createPre2({
     print: (t) => console.log(t),
     printErr: (t) => console.warn(t),
-    presentFrame: (ptr, w, h) => renderer.upload(mod.HEAPU8.subarray(ptr, ptr + w * h * 4), w, h),
+    presentFrame: (ptr, w, h) => {
+      // an HD frame (upscaled per element by the engine) is only scaled to the canvas
+      const hdFrame = w > screenW;
+      const want = hdFrame && settings.filter === 'xbr' ? 'sharp' : settings.filter;
+      if (renderer.filter !== want) renderer.setFilter(want);
+      renderer.upload(mod.HEAPU8.subarray(ptr, ptr + w * h * 4), w, h);
+    },
     onScreenSize: (w, h) => { screenW = w; screenH = h; layout(); },
     onMissingData: () => { running = false; document.body.classList.remove('playing'); $('overlay').hidden = false; showImport(); },
     onGameExit: () => { running = false; location.reload(); },
   });
   window.__pre2 = mod; // diagnostics
-  // in-game SETTINGS > HD MODE drives the page filter
-  mod.getHdMode = () => (settings.filter === 'xbr' ? 1 : 0);
-  mod.setHdMode = (on) => {
-    settings.filter = on ? 'xbr' : 'nearest';
-    saveSettings();
-    renderer.setFilter(settings.filter);
-    const f = document.getElementById('opt-filter');
-    if (f) f.value = settings.filter;
-  };
+  // in-game SETTINGS > HD MODE: 0 off, 1 = 2x, 2 = 4x (per element, done by the engine)
+  mod.getHdMode = () => (settings.hd | 0);
+  mod.setHdMode = (mode) => { settings.hd = mode; saveSettings(); };
   mod.FS.mkdir(DATA_DIR);
   mod.FS.mount(mod.IDBFS, {}, DATA_DIR);
   await syncfs(true);
