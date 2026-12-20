@@ -10,7 +10,7 @@ const DATA_DIR = '/data';
 const NATIVE = new URLSearchParams(location.search).get('native');
 // p2/level.c: level_height_tbl, the map height in tiles (the map is always 256 tiles wide)
 const LEVEL_HEIGHTS = [0x31, 0x68, 0x31, 0x2D, 0x80, 0x80, 0x80, 0x56, 0x6E, 0x0C, 0x18, 0x33, 0x33, 0x26, 0xAD, 0x54];
-const MAX_GATES = 20, MAX_COLUMNS = 15, MAX_BONUSES = 80, MAX_ITEMS = 70, MAX_PLATFORMS = 16;
+const MAX_GATES = 20, MAX_COLUMNS = 15, MAX_BONUSES = 80;
 const SPR_MONSTERS_OFFSET = 312, SPR_COUNT = 461;
 const TILE = 16;
 
@@ -23,16 +23,19 @@ const state = {
   sprites: null,    // SPRITES.SQZ
   sprSizes: null,
   sprOffsets: null,
-  selected: null,   // the object being moved: { kind, obj }
+  selected: null,   // the selected object: { kind: 'monsters' | 'items' | 'platforms', index }
   layout: null,     // offsets inside raw
-  objects: null,
+  objects: null,    // gates and bonuses
+  model: null,      // monsters, items and platforms: LevelModel.parseObjects
+  animBytes: null,  // monster_anim_tbl of the engine
+  anim: null,       // Map<type, sprite numbers>: LevelModel.parseAnimTable
   palette: null,    // 16 [r,g,b]
   tileImages: [],   // 256 canvases (null: empty tile)
   mapCanvas: null,
   spriteCache: new Map(),
   zoom: 1, ox: 0, oy: 0,   // view: screen = (map - o) * zoom
   tool: 'pan', tile: 0,
-  undo: [], redo: [],
+  undo: [], redo: [], // { label, before, after }: whole copies of raw
   hover: null,
   edited: false,    // an .EDT file exists for this level
 };
@@ -91,41 +94,21 @@ function parseLevel(raw, level) {
   let p = base + 768;
   L.scrollingTop = p; L.startX = p + 2; L.startY = p + 4; L.tilemapW = p + 6;
   p += 9 + 512; // scrolling mask, front tiles lut
-  const objects = { gates: [], monsters: [], items: [], platforms: [], bonuses: [] };
+  const objects = { gates: [], bonuses: [] };
   for (let i = 0; i < MAX_GATES; ++i, p += 7) {
     const enter = u16(raw, p), dst = u16(raw, p + 4);
     if (enter !== 0xFFFF && enter !== 0) objects.gates.push({ enter, dst });
   }
   p += MAX_COLUMNS * 10;
-  const monsterAttr = p;
-  while (p < raw.length && raw[p] < 50 && raw[p] > 0) {
-    const len = raw[p];
-    objects.monsters.push({ offset: p, xo: p + 9, yo: p + 11, type: raw[p + 1] & 0x7F, spr: u16(raw, p + 2), energy: raw[p + 5],
-      x: u16(raw, p + 9), y: u16(raw, p + 11) });
-    p += len;
-  }
-  p = monsterAttr + 0x800;
-  const itemsOff = u16(raw, p), monstersOff = u16(raw, p + 2);
-  p += 4;
+  L.monsterAttr = p;
+  // monsters, items and platforms: the level model (levelmodel.js)
+  const model = LevelModel.parseObjects(raw, L.monsterAttr);
+  p = L.monsterAttr + 0x800 + 4;
   for (let i = 0; i < MAX_BONUSES; ++i, p += 5) {
     const count = raw[p + 2], pos = u16(raw, p + 3);
     if (count) objects.bonuses.push({ pos, count, t0: raw[p], t1: raw[p + 1] });
   }
-  p += 256; // tile attributes 3
-  for (let i = 0; i < MAX_ITEMS; ++i, p += 7) {
-    const spr = u16(raw, p + 4);
-    if (spr !== 0xFFFF) objects.items.push({ offset: p, xo: p, yo: p + 2, x: u16(raw, p), y: u16(raw, p + 2), spr: spr - itemsOff + 53 });
-  }
-  for (let i = 0; i < MAX_PLATFORMS; ++i, p += 15) {
-    const spr = u16(raw, p + 4);
-    if (spr !== 0xFFFF) objects.platforms.push({ offset: p, xo: p, yo: p + 2, x: u16(raw, p), y: u16(raw, p + 2), spr: spr - itemsOff + 53 });
-  }
-  for (const m of objects.monsters) { // p2/level.c: load_level_data_fix_monsters_spr_num
-    if (itemsOff === 0xFFFF || m.spr === 0xFFFF) continue;
-    if (m.spr >= monstersOff) m.spr = m.spr - monstersOff + SPR_MONSTERS_OFFSET;
-    else if (m.spr >= itemsOff) m.spr = m.spr - itemsOff + 53;
-  }
-  return { L, objects };
+  return { L, objects, model };
 }
 
 function vgaPalette(level, light) {
@@ -229,9 +212,8 @@ function loadLevel(level) {
   state.edited = !!edited;
   state.raw = raw;
   state.original = raw.slice();
-  const { L, objects } = parseLevel(raw, level);
-  state.layout = L;
-  state.objects = objects;
+  reparse();
+  const L = state.layout;
   state.palette = vgaPalette(level, state.light);
   state.spriteCache.clear();
   state.undo = []; state.redo = []; state.selected = null;
@@ -239,7 +221,15 @@ function loadLevel(level) {
   buildMap();
   fitView();
   updateSaveState();
-  status(`${levelName(level)} · ${256}×${L.h} csempe · ${objects.items.length} tárgy · ${objects.monsters.length} szörny`);
+  status(`${levelName(level)} · ${256}×${L.h} csempe · ${state.model.items.length} tárgy · ${state.model.monsters.length} szörny`);
+}
+function reparse() {
+  const { L, objects, model } = parseLevel(state.raw, state.level);
+  state.layout = L;
+  state.objects = objects;
+  state.model = model;
+  const s = state.selected;
+  if (s && !(s.index < model[s.kind].length)) state.selected = null;
 }
 
 // ---------------------------------------------------------------- view
@@ -322,34 +312,84 @@ function label(ctx, z, text, x, y, color) {
   ctx.restore();
 }
 
-// the rectangle of an object's sprite, as p2/level.c level_draw_objects places it:
-// the bottom at y, the anchor at spr_offs_tbl from the left
-function objectRect(o) {
-  const img = spriteImage(o.spr);
+// ---------------------------------------------------------------- objects
+const isZone = (m) => m.type === 0 || m.type === 10; // x and y are a trigger zone in tiles
+
+// the sprite the engine draws for a monster (p2/level.c: level_update_objects_monsters):
+// the section of the monster's type in monster_anim_tbl, from there the first word equal to the
+// sprite number, then the first non-negative word (a negative one jumps back); null: no animation,
+// the engine skips the monster
+const frameCache = new Map();
+function monsterFrame(m) {
+  const b = state.animBytes;
+  if (!b) return null;
+  const key = m.type * 65536 + m.spr;
+  if (frameCache.has(key)) return frameCache.get(key);
+  const end = b.length;
+  let p = 0, frame = null;
+  do { p += 2; } while (p < end && (u16(b, p) !== 0x7D01 || u16(b, p + 2) !== m.type));
+  p += 4;
+  const num = m.spr - SPR_MONSTERS_OFFSET;
+  while (p < end && u16(b, p) !== num) p += 2;
+  for (let guard = 0; p < end && guard < 64; ++guard) {
+    const w = u16(b, p);
+    if (w < 0x8000) { frame = SPR_MONSTERS_OFFSET + (w & 0x1FFF); break; }
+    p += w - 0x10000;
+    if (p < 0) break;
+  }
+  frameCache.set(key, frame);
+  return frame;
+}
+
+// the rectangle of an object, as p2/level.c level_draw_objects places its sprite:
+// the bottom at y, the anchor at spr_offs_tbl from the left; a zone monster: its trigger zone
+// (the engine's test is inclusive: column .. column + width, row .. row + height)
+function objectRect(kind, o) {
+  const spr = kind === 'monsters' ? monsterFrame(o) : o.spr;
+  const img = spr === null ? null : spriteImage(spr);
+  if (kind === 'monsters' && isZone(o)) {
+    return { img, zone: true, x: (o.x & 255) * TILE, y: (o.x >> 8) * TILE, w: ((o.y & 255) + 1) * TILE, h: ((o.y >> 8) + 1) * TILE };
+  }
   const w = img ? img.width : 16, h = img ? img.height : 16;
-  const ax = (img && state.sprOffsets && o.spr >= 0 && o.spr < SPR_COUNT) ? state.sprOffsets[o.spr * 2] : (w >> 1);
+  const ax = (img && state.sprOffsets) ? state.sprOffsets[spr * 2] : (w >> 1);
   return { img, x: o.x - ax, y: o.y - h, w, h };
 }
-const OBJECT_KINDS = [
-  { list: 'items', color: '#ffd040', text: (o) => `#${o.spr}`, name: 'tárgy' },
-  { list: 'platforms', color: '#40c0ff', text: () => 'platform', name: 'platform' },
-  { list: 'monsters', color: '#ff5050', text: (o) => `type ${o.type}`, name: 'szörny' },
-];
+const OBJECT_KINDS = {
+  items: { color: '#ffd040', text: (o) => `#${o.spr}`, name: 'tárgy' },
+  platforms: { color: '#40c0ff', text: () => 'platform', name: 'platform' },
+  monsters: { color: '#ff5050', text: (o) => `type ${o.type}`, name: 'szörny' },
+};
+// the drawing order: standing decoration monsters (type 1) under everything, then items,
+// platforms and the other monsters
+function drawList() {
+  const m = state.model, out = [];
+  m.monsters.forEach((obj, index) => { if (obj.type === 1) out.push({ kind: 'monsters', index, obj }); });
+  m.items.forEach((obj, index) => out.push({ kind: 'items', index, obj }));
+  m.platforms.forEach((obj, index) => out.push({ kind: 'platforms', index, obj }));
+  m.monsters.forEach((obj, index) => { if (obj.type !== 1) out.push({ kind: 'monsters', index, obj }); });
+  return out;
+}
+const selectedObj = () => (state.selected ? state.model[state.selected.kind][state.selected.index] : null);
 
 function drawObjects(ctx, z) {
-  const o = state.objects;
-  for (const k of OBJECT_KINDS) {
-    for (const obj of o[k.list]) {
-      const r = objectRect(obj);
-      if (r.img) ctx.drawImage(r.img, r.x, r.y);
-      const sel = state.selected && state.selected.obj === obj;
-      ctx.strokeStyle = sel ? '#ffffff' : k.color; ctx.lineWidth = (sel ? 2 : 1) / z;
-      ctx.strokeRect(r.x, r.y, r.w, r.h);
-      label(ctx, z, k.text(obj), r.x, r.y - 2, sel ? '#ffffff' : k.color);
+  const selObj = selectedObj();
+  for (const { kind, obj } of drawList()) {
+    const k = OBJECT_KINDS[kind], r = objectRect(kind, obj);
+    const sel = obj === selObj, color = sel ? '#ffffff' : k.color;
+    if (r.img) ctx.drawImage(r.img, r.x, r.y);
+    ctx.strokeStyle = color; ctx.lineWidth = (sel ? 2 : 1) / z;
+    if (r.zone) {
+      ctx.fillStyle = 'rgba(255,80,80,0.08)'; ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.setLineDash([6 / z, 4 / z]);
+    } else if (kind === 'monsters' && !r.img) {
+      ctx.setLineDash([2 / z, 2 / z]); // no animation for this type: the engine skips it
     }
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.setLineDash([]);
+    label(ctx, z, k.text(obj) + (r.zone ? ' zóna' : '') + (kind === 'monsters' && !r.img ? ' ?' : ''), r.x, r.y - 2, color);
   }
   ctx.lineWidth = 2 / z;
-  for (const g of o.gates) {
+  for (const g of state.objects.gates) {
     const ex = (g.enter & 255) * TILE, ey = (g.enter >> 8) * TILE;
     const dx = (g.dst & 255) * TILE, dy = (g.dst >> 8) * TILE;
     ctx.strokeStyle = '#c060ff';
@@ -368,65 +408,126 @@ function cellAt(ev) {
   if (!state.layout || mx < 0 || mx >= 256 || my < 0 || my >= state.layout.h) return null;
   return { mx, my, x: Math.round(p.x), y: Math.round(p.y) };
 }
-let stroke = null;
+let stroke = null; // a paint stroke: { before } (one undo step at pointerup)
 function setCell(mx, my, t) {
   const o = my * 256 + mx;
-  const old = state.raw[o];
-  if (old === t) return;
-  stroke.push({ o, old, t });
+  if (state.raw[o] === t) return;
   state.raw[o] = t;
   drawCell(state.mapCanvas.getContext('2d'), mx, my);
 }
-function applyChanges(list, forward) {
-  for (const c of (forward ? list : [...list].reverse())) {
-    if (c.kind === 'obj') {
-      setObjectPos(c.obj, forward ? c.x : c.ox, forward ? c.y : c.oy);
-      continue;
+const sameBytes = (a, b, from = 0, to = Math.max(a.length, b.length)) => {
+  if (a.length !== b.length && to > Math.min(a.length, b.length)) return false;
+  for (let i = from; i < to; ++i) if (a[i] !== b[i]) return false;
+  return true;
+};
+const monstersKey = (list) => JSON.stringify(list, (k, v) => (v instanceof Uint8Array ? Array.from(v) : v));
+
+// every edit: snapshot raw, mutate (state.model objects and/or raw), write the model back into raw,
+// re-parse, and push { label, before, after } to undo. `before` is given when raw was already changed
+// live (a paint stroke, a drag). The monster block is rewritten only when the monsters changed, so
+// an edit elsewhere keeps its bytes as they were. Returns false when the model refuses the change.
+function commit(label, mutate, before) {
+  if (!state.raw) return false;
+  before = before || state.raw.slice();
+  if (mutate) mutate();
+  const m = state.model, raw = state.raw;
+  const old = LevelModel.parseObjects(before, state.layout.monsterAttr);
+  if (monstersKey(old.monsters) !== monstersKey(m.monsters)) {
+    const r = LevelModel.writeMonsters(raw, state.layout.monsterAttr, m.monsters, m.itemsOff, m.monstersOff);
+    if (!r.ok) {
+      state.raw = before;
+      reparse(); draw(); updateSaveState(); showObjectInfo();
+      status(`Nem sikerült: ${r.error}`);
+      return false;
     }
-    if (c.kind === 'start') {
-      w16(state.raw, state.layout.startX, forward ? c.x : c.ox);
-      w16(state.raw, state.layout.startY, forward ? c.y : c.oy);
-      continue;
-    }
-    state.raw[c.o] = forward ? c.t : c.old;
-    drawCell(state.mapCanvas.getContext('2d'), c.o & 255, c.o >> 8);
   }
-  draw(); updateSaveState();
+  for (const it of m.items) LevelModel.writeItem(raw, m.itemsBase, it, m.itemsOff);
+  for (const pl of m.platforms) LevelModel.writePlatform(raw, m.platformsBase, pl, m.itemsOff);
+  reparse();
+  if (!sameBytes(before, state.raw)) {
+    state.undo.push({ label, before, after: state.raw.slice() });
+    state.redo = [];
+  }
+  draw(); updateSaveState(); showObjectInfo();
+  return true;
 }
-function setObjectPos(obj, x, y) {
-  obj.x = Math.max(0, Math.min(0xFFFF, Math.round(x)));
-  obj.y = Math.max(0, Math.min(0xFFFF, Math.round(y)));
-  w16(state.raw, obj.xo, obj.x);
-  w16(state.raw, obj.yo, obj.y);
+// undo / redo: the whole raw; the tile canvases are rebuilt only when the map or the tiles changed
+function restore(bytes) {
+  const L = state.layout, mapChanged = !sameBytes(bytes, state.raw, 0, L.base);
+  state.raw = bytes.slice();
+  reparse();
+  if (mapChanged) { buildTiles(); buildMap(); }
+  draw(); updateSaveState(); showObjectInfo();
+}
+function undo() { const e = state.undo.pop(); if (e) { state.redo.push(e); restore(e.before); status(`Visszavonva: ${e.label}`); } }
+function redo() { const e = state.redo.pop(); if (e) { state.undo.push(e); restore(e.after); status(`Újra: ${e.label}`); } }
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
+// a position in pixels; a zone monster moves by whole tiles (the x bytes: column and row; the y bytes,
+// the zone's width and height, are kept)
+function setObjectPos(kind, obj, x, y) {
+  if (kind === 'monsters' && isZone(obj)) {
+    obj.x = clamp(x / TILE, 0, 255) | (clamp(y / TILE, 0, Math.min(255, state.layout.h - 1)) << 8);
+    return;
+  }
+  obj.x = clamp(x, 0, 0xFFFF);
+  obj.y = clamp(y, 0, 0xFFFF);
+}
+// the position setObjectPos takes (pixels; for a zone its top-left corner)
+function objectPos(kind, obj) {
+  if (kind === 'monsters' && isZone(obj)) return { x: (obj.x & 255) * TILE, y: (obj.x >> 8) * TILE };
+  return { x: obj.x, y: obj.y };
 }
 function objectAt(p) {
-  // the topmost first: monsters are drawn last
-  for (let i = OBJECT_KINDS.length - 1; i >= 0; --i) {
-    const k = OBJECT_KINDS[i], list = state.objects[k.list];
-    for (let j = list.length - 1; j >= 0; --j) {
-      const r = objectRect(list[j]);
-      if (p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h) return { kind: k, obj: list[j] };
-    }
+  const list = drawList(); // the topmost first: the last drawn
+  for (let i = list.length - 1; i >= 0; --i) {
+    const r = objectRect(list[i].kind, list[i].obj);
+    if (p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h) return list[i];
   }
   return null;
 }
+function select(kind, index) {
+  state.selected = (kind && index >= 0 && index < state.model[kind].length) ? { kind, index } : null;
+  if (state.selected) showObjectInfo(); else $('info').textContent = '';
+  draw();
+}
+function kindOf(obj) {
+  for (const kind of Object.keys(OBJECT_KINDS)) if (state.model[kind].includes(obj)) return kind;
+  return null;
+}
+// centres the view on an object (of state.model)
+function centreOn(obj) {
+  const kind = kindOf(obj);
+  if (!kind) return;
+  const r = objectRect(kind, obj), dpr = window.devicePixelRatio || 1;
+  state.ox = r.x + r.w / 2 - view.width / dpr / state.zoom / 2;
+  state.oy = r.y + r.h / 2 - view.height / dpr / state.zoom / 2;
+  draw();
+}
 function nudgeSelected(dx, dy) {
-  const obj = state.selected.obj;
-  const c = { kind: 'obj', obj, ox: obj.x, oy: obj.y, x: obj.x + dx, y: obj.y + dy };
-  state.undo.push([c]); state.redo = [];
-  applyChanges([c], true);
-  showObjectInfo();
+  const { kind } = state.selected, obj = selectedObj();
+  const zone = kind === 'monsters' && isZone(obj);
+  if (zone) { dx = Math.sign(dx) * TILE; dy = Math.sign(dy) * TILE; } // a zone: one tile
+  commit('áthelyezés', () => { const p = objectPos(kind, obj); setObjectPos(kind, obj, p.x + dx, p.y + dy); });
 }
 function showObjectInfo() {
-  const s = state.selected;
-  if (!s) return;
-  const o = s.obj;
-  $('info').textContent = `${s.kind.name}   sprite #${o.spr}${o.type !== undefined ? `  type ${o.type}` : ''}` +
-    `${o.energy !== undefined ? `  energia ${o.energy}` : ''}\npozíció ${o.x}, ${o.y}\ncella   ${o.x >> 4}, ${o.y >> 4}`;
+  const o = selectedObj();
+  if (!o) return;
+  const kind = state.selected.kind, k = OBJECT_KINDS[kind];
+  let text = `${k.name}   sprite #${o.spr}`;
+  if (kind === 'monsters') {
+    const t = LevelModel.MONSTER_TYPES.find((e) => e.type === o.type);
+    text += `  type ${o.type}${t ? ` (${t.name})` : ''}  energia ${o.energy}`;
+    if (monsterFrame(o) === null) text += '\nnincs animációja ennél a típusnál: a játék kihagyja';
+    if (isZone(o)) {
+      text += `\nzóna    oszlop ${o.x & 255}, sor ${o.x >> 8}\n        szélesség ${o.y & 255}, magasság ${o.y >> 8} (csempe)`;
+      $('info').textContent = text;
+      return;
+    }
+  }
+  $('info').textContent = `${text}\npozíció ${o.x}, ${o.y}\ncella   ${o.x >> 4}, ${o.y >> 4}`;
 }
 
-function undo() { const s = state.undo.pop(); if (s) { applyChanges(s, false); state.redo.push(s); } }
-function redo() { const s = state.redo.pop(); if (s) { applyChanges(s, true); state.undo.push(s); } }
 function pickTile(t) {
   state.tile = t;
   buildTiles();
@@ -453,25 +554,21 @@ view.addEventListener('pointerdown', (ev) => {
   if (!cell) return;
   if (ev.button === 2 || state.tool === 'pick') { pickTile(state.raw[cell.my * 256 + cell.mx]); return; }
   if (state.tool === 'move') {
-    const hit = objectAt(toMap(ev));
-    state.selected = hit;
+    const p = toMap(ev), hit = objectAt(p);
+    select(hit && hit.kind, hit ? hit.index : -1);
     if (hit) {
-      const p = toMap(ev);
-      moving = { obj: hit.obj, px: p.x, py: p.y, ox: hit.obj.x, oy: hit.obj.y };
-      showObjectInfo();
+      const o = objectPos(hit.kind, hit.obj);
+      moving = { kind: hit.kind, obj: hit.obj, px: p.x, py: p.y, ox: o.x, oy: o.y, before: state.raw.slice() };
     }
-    draw();
     return;
   }
   if (state.tool === 'start') {
     const L = state.layout;
-    const c = { kind: 'start', x: cell.x, y: cell.y, ox: u16(state.raw, L.startX), oy: u16(state.raw, L.startY) };
-    state.undo.push([c]); state.redo = [];
-    applyChanges([c], true);
+    commit('kezdőpont', () => { w16(state.raw, L.startX, cell.x); w16(state.raw, L.startY, cell.y); });
     return;
   }
   if (state.tool === 'paint') {
-    stroke = [];
+    stroke = { before: state.raw.slice() };
     setCell(cell.mx, cell.my, state.tile);
     draw();
   }
@@ -487,7 +584,7 @@ view.addEventListener('pointermove', (ev) => {
     const p = toMap(ev);
     let x = moving.ox + (p.x - moving.px), y = moving.oy + (p.y - moving.py);
     if (ev.shiftKey) { x = Math.round(x / 16) * 16; y = Math.round(y / 16) * 16; } // Shift: on the tile grid
-    setObjectPos(moving.obj, x, y);
+    setObjectPos(moving.kind, moving.obj, x, y);
     showObjectInfo();
     draw();
     return;
@@ -500,16 +597,12 @@ view.addEventListener('pointermove', (ev) => {
 });
 const endPointer = () => {
   if (moving) {
-    const o = moving.obj;
-    if (o.x !== moving.ox || o.y !== moving.oy) {
-      state.undo.push([{ kind: 'obj', obj: o, ox: moving.ox, oy: moving.oy, x: o.x, y: o.y }]);
-      state.redo = [];
-    }
+    const m = moving;
     moving = null;
-    updateSaveState();
+    commit('áthelyezés', null, m.before);
   }
   if (drag) { drag = null; setTool(state.tool); }
-  if (stroke) { if (stroke.length) { state.undo.push(stroke); state.redo = []; } stroke = null; updateSaveState(); }
+  if (stroke) { const s = stroke; stroke = null; commit('rajzolás', null, s.before); }
 };
 view.addEventListener('pointerup', endPointer);
 view.addEventListener('pointercancel', endPointer);
@@ -642,7 +735,7 @@ function initUi() {
     else if (k === 'i') setTool('pick');
     else if (k === 's') setTool('start');
     else if (k === 'm') setTool('move');
-    else if (k === 'escape') { state.selected = null; draw(); }
+    else if (k === 'escape') select(null);
     else if (state.selected && k.startsWith('arrow')) {
       const d = ev.shiftKey ? 16 : 1;
       nudgeSelected(k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0);
@@ -675,6 +768,9 @@ function start() {
   state.sprSizes = mod.HEAPU8.slice(p, p + SPR_COUNT * 2);
   const q = mod.ccall('ed_sprite_offsets', 'number', [], []);
   state.sprOffsets = mod.HEAPU8.slice(q, q + SPR_COUNT * 2);
+  const a = mod.ccall('ed_monster_anim', 'number', [], []);
+  state.animBytes = mod.HEAPU8.slice(a, a + mod.ccall('ed_monster_anim_size', 'number', [], []));
+  state.anim = LevelModel.parseAnimTable(state.animBytes);
   resizeCanvas();
   const want = parseInt(new URLSearchParams(location.search).get('level') || '1', 10) - 1;
   const level = want >= 0 && want < 16 ? want : 0;
@@ -700,6 +796,6 @@ function start() {
     mod.FS.mount(mod.IDBFS, {}, DATA_DIR);
     await syncfs(true);
   }
-  window.__editor = { state, mod, changed };
+  window.__editor = { state, mod, changed, commit, select, centreOn };
   start();
 })();

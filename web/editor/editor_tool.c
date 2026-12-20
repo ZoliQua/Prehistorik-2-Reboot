@@ -59,3 +59,14 @@ EMSCRIPTEN_KEEPALIVE const uint8_t *ed_sprite_sizes() {
 EMSCRIPTEN_KEEPALIVE const uint8_t *ed_sprite_offsets() {
 	return spr_offs_tbl;
 }
+
+/* the monsters' animations per movement type (p2/level.c: level_update_objects_monsters) */
+extern const uint8_t monster_anim_tbl[];
+
+EMSCRIPTEN_KEEPALIVE const uint8_t *ed_monster_anim() {
+	return monster_anim_tbl;
+}
+
+EMSCRIPTEN_KEEPALIVE int ed_monster_anim_size() {
+	return 1100;
+}
