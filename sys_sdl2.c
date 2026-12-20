@@ -2,6 +2,7 @@
 #include <SDL.h>
 #include "sys.h"
 #include "util.h"
+#include "xbr.h"
 
 #define COPPER_BARS_H 80
 #define MAX_SPRITES 256
@@ -13,6 +14,15 @@ struct spritesheet_t {
 	SDL_Rect *r;
 	SDL_Surface *surface;
 	SDL_Texture *texture;
+	/* HD: indexed pixels kept to rebuild the 2x texture when the palette changes */
+	uint8_t *data;
+	int w, h;
+	uint8_t color_key;
+	bool dirty;
+	bool tiles; /* foreground tiles: drawn from the upscaled background through an upscaled mask */
+	uint8_t *mask; /* HD alpha of the foreground tiles, 2w x 2h */
+	bool update_pal;
+	uint8_t built_palette[256 * 3];
 };
 
 static struct spritesheet_t _spritesheets[RENDER_SPR_COUNT];
@@ -37,6 +47,15 @@ static SDL_PixelFormat *_fmt;
 static SDL_Palette *_palette;
 static uint32_t _screen_palette[256];
 static uint32_t *_screen_buffer;
+/* HD rendering: 2 when the graphics are upscaled 2x with xBR (--filter=xbr), else 1.
+ * All game coordinates stay in the original resolution and are multiplied by _hd here. */
+static int _hd = 1;
+static const char *_sd_scale_quality = "0"; /* SDL scale quality when HD is off */
+static uint32_t *_hd_buffer;
+/* the foreground tiles are copies of the background tiles under them: in HD they are taken
+ * from the upscaled background (so they match it exactly) and composed in one overlay */
+static uint32_t *_fg_buffer;
+static SDL_Texture *_fg_texture;
 static int _copper_color_key;
 static uint32_t _copper_palette[COPPER_BARS_H];
 
@@ -95,6 +114,10 @@ static void sdl2_fini() {
 		_window = 0;
 	}
 	free(_screen_buffer);
+	free(_hd_buffer);
+	_hd_buffer = 0;
+	free(_fg_buffer);
+	_fg_buffer = 0;
 	if (_controller) {
 		SDL_GameControllerClose(_controller);
 		_controller = 0;
@@ -106,6 +129,8 @@ static void sdl2_fini() {
 	SDL_Quit();
 }
 
+static void create_screen_texture();
+
 static void sdl2_set_screen_size(int w, int h, const char *caption, int scale, const char *filter, bool fullscreen) {
 	assert(_screen_w == 0 && _screen_h == 0); // abort if called more than once
 	_screen_w = w;
@@ -113,6 +138,10 @@ static void sdl2_set_screen_size(int w, int h, const char *caption, int scale, c
 	if (!filter || strcmp(filter, "nearest") == 0) {
 		SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
 	} else if (strcmp(filter, "linear") == 0) {
+		_sd_scale_quality = "1";
+		SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+	} else if (strcmp(filter, "xbr") == 0) {
+		_hd = 2;
 		SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
 	} else {
 		print_warning("Unhandled filter '%s'", filter);
@@ -122,19 +151,71 @@ static void sdl2_set_screen_size(int w, int h, const char *caption, int scale, c
 	const int flags = fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_RESIZABLE;
 	_window = SDL_CreateWindow(caption, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, window_w, window_h, flags);
 	_renderer = SDL_CreateRenderer(_window, -1, 0);
-	SDL_RenderSetLogicalSize(_renderer, w, h);
+	SDL_RenderSetLogicalSize(_renderer, w * _hd, h * _hd);
 	print_debug(DBG_SYSTEM, "set_screen_size %d,%d", _screen_w, _screen_h);
 	_screen_buffer = (uint32_t *)calloc(_screen_w * _screen_h, sizeof(uint32_t));
 	if (!_screen_buffer) {
 		print_error("Failed to allocate screen buffer");
 	}
 	static const uint32_t pfmt = SDL_PIXELFORMAT_RGB888;
-	_texture = SDL_CreateTexture(_renderer, pfmt, SDL_TEXTUREACCESS_STREAMING, _screen_w, _screen_h);
 	_fmt = SDL_AllocFormat(pfmt);
+	create_screen_texture();
 	_sprites_cliprect.x = 0;
 	_sprites_cliprect.y = 0;
 	_sprites_cliprect.w = w;
 	_sprites_cliprect.h = h;
+}
+
+static void setup_sheet(struct spritesheet_t *sheet);
+static void upload_screen();
+
+/* hint taken when SDL creates the texture */
+static void create_screen_texture() {
+	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, (_hd > 1) ? "1" : _sd_scale_quality);
+	SDL_RenderSetLogicalSize(_renderer, _screen_w * _hd, _screen_h * _hd);
+	free(_hd_buffer);
+	free(_fg_buffer);
+	_hd_buffer = _fg_buffer = 0;
+	if (_hd > 1) {
+		_hd_buffer = (uint32_t *)calloc(_screen_w * _hd * _screen_h * _hd, sizeof(uint32_t));
+		_fg_buffer = (uint32_t *)calloc(_screen_w * _hd * _screen_h * _hd, sizeof(uint32_t));
+		if (!_hd_buffer || !_fg_buffer) {
+			print_error("Failed to allocate HD screen buffer");
+		}
+	}
+	if (_texture) {
+		SDL_DestroyTexture(_texture);
+	}
+	_texture = SDL_CreateTexture(_renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, _screen_w * _hd, _screen_h * _hd);
+	if (_fg_texture) {
+		SDL_DestroyTexture(_fg_texture);
+		_fg_texture = 0;
+	}
+}
+
+static void sdl2_set_hd_mode(bool on) {
+	const int hd = on ? 2 : 1;
+	if (hd == _hd || !_renderer) {
+		return;
+	}
+	_hd = hd;
+	create_screen_texture();
+	for (int i = 0; i < ARRAYSIZE(_spritesheets); ++i) {
+		setup_sheet(&_spritesheets[i]);
+	}
+	upload_screen();
+}
+
+static bool sdl2_get_hd_mode() {
+	return _hd > 1;
+}
+
+static const char *sdl2_get_pref_path() {
+	static char *path;
+	if (!path) {
+		path = SDL_GetPrefPath("Titus", "Prehistorik 2");
+	}
+	return path;
 }
 
 static uint32_t convert_amiga_color(uint16_t color) {
@@ -201,11 +282,107 @@ static void sdl2_set_screen_palette(const uint8_t *colors, int offset, int count
 	}
 	for (int i = 0; i < ARRAYSIZE(_spritesheets); ++i) {
 		struct spritesheet_t *sheet = &_spritesheets[i];
-		if (sheet->surface) {
+		if (_hd > 1 && sheet->data) {
+			sheet->dirty = true; /* rebuilt when one of its sprites is drawn */
+		} else if (sheet->surface) {
 			SDL_DestroyTexture(sheet->texture);
 			sheet->texture = SDL_CreateTextureFromSurface(_renderer, sheet->surface);
 		}
 	}
+}
+
+/* HD: build the 2x texture of a sheet, each sprite upscaled on its own with a transparent border */
+static void build_hd_sheet(struct spritesheet_t *sheet) {
+	uint8_t pal[256 * 3];
+	for (int i = 0; i < 256; ++i) {
+		pal[i * 3] = _palette->colors[i].r;
+		pal[i * 3 + 1] = _palette->colors[i].g;
+		pal[i * 3 + 2] = _palette->colors[i].b;
+	}
+	sheet->dirty = false;
+	if (sheet->tiles && sheet->mask) {
+		return; /* the mask does not depend on the palette */
+	}
+	if (sheet->texture && memcmp(pal, sheet->built_palette, sizeof(pal)) == 0) {
+		return;
+	}
+	memcpy(sheet->built_palette, pal, sizeof(pal));
+	uint32_t argb[256];
+	for (int i = 0; i < 256; ++i) {
+		argb[i] = 0xFF000000 | (pal[i * 3] << 16) | (pal[i * 3 + 1] << 8) | pal[i * 3 + 2];
+	}
+	if (sheet->tiles) { /* opaque/transparent only */
+		for (int i = 0; i < 256; ++i) {
+			argb[i] = 0xFFFFFFFF;
+		}
+	}
+	argb[sheet->color_key] = 0;
+	const int W = sheet->w * 2, H = sheet->h * 2;
+	uint32_t *pixels = (uint32_t *)calloc(W * H, sizeof(uint32_t));
+	int max_w = 0, max_h = 0;
+	for (int n = 0; n < sheet->count; ++n) {
+		max_w = MAX(max_w, sheet->r[n].w);
+		max_h = MAX(max_h, sheet->r[n].h);
+	}
+	enum { PAD = 2 };
+	const int tw = max_w + 2 * PAD, th = max_h + 2 * PAD;
+	uint32_t *tmp = (uint32_t *)malloc(tw * th * sizeof(uint32_t));
+	uint32_t *tmp2 = (uint32_t *)malloc(tw * th * 4 * sizeof(uint32_t));
+	if (!pixels || !tmp || !tmp2) {
+		print_error("Failed to allocate HD sprite buffers");
+	}
+	for (int n = 0; n < sheet->count; ++n) {
+		const SDL_Rect *r = &sheet->r[n];
+		if (r->w <= 0 || r->h <= 0) {
+			continue;
+		}
+		const int sw = r->w + 2 * PAD, sh = r->h + 2 * PAD;
+		memset(tmp, 0, sw * sh * sizeof(uint32_t));
+		for (int y = 0; y < sh; ++y) {
+			int sy = y - PAD;
+			if (sheet->tiles) {
+				sy = MAX(0, MIN(sy, r->h - 1));
+			} else if (sy < 0 || sy >= r->h) {
+				continue;
+			}
+			const uint8_t *src = sheet->data + (r->y + sy) * sheet->w + r->x;
+			for (int x = 0; x < sw; ++x) {
+				int sx = x - PAD;
+				if (sheet->tiles) {
+					sx = MAX(0, MIN(sx, r->w - 1));
+				} else if (sx < 0 || sx >= r->w) {
+					continue;
+				}
+				tmp[y * sw + x] = argb[src[sx]];
+			}
+		}
+		xbr2x(tmp, sw, sh, sw, tmp2, sw * 2);
+		for (int y = 0; y < r->h * 2; ++y) {
+			memcpy(pixels + (r->y * 2 + y) * W + r->x * 2, tmp2 + (y + 2 * PAD) * sw * 2 + 2 * PAD, r->w * 2 * sizeof(uint32_t));
+		}
+	}
+	free(tmp);
+	free(tmp2);
+	if (sheet->tiles) {
+		sheet->mask = (uint8_t *)malloc(W * H);
+		for (int i = 0; i < W * H; ++i) {
+			sheet->mask[i] = pixels[i] >> 24;
+		}
+		free(pixels);
+		return;
+	}
+	xbr_unpremultiply(pixels, W * H);
+	if (!sheet->texture) {
+		sheet->texture = SDL_CreateTexture(_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, W, H);
+		SDL_SetTextureBlendMode(sheet->texture, SDL_BLENDMODE_BLEND);
+	}
+	SDL_UpdateTexture(sheet->texture, 0, pixels, W * sizeof(uint32_t));
+	free(pixels);
+}
+
+static SDL_Rect hd_rect(const SDL_Rect *r) {
+	SDL_Rect out = { r->x * _hd, r->y * _hd, r->w * _hd, r->h * _hd };
+	return out;
 }
 
 static void sdl2_set_palette_color(int i, const uint8_t *colors) {
@@ -225,7 +402,8 @@ static void fade_palette_helper(int in) {
 	SDL_SetRenderDrawBlendMode(_renderer, SDL_BLENDMODE_BLEND);
 	SDL_Rect r;
 	r.x = r.y = 0;
-	SDL_GetRendererOutputSize(_renderer, &r.w, &r.h);
+	r.w = _screen_w * _hd;
+	r.h = _screen_h * _hd;
 	for (int i = 0; i <= FADE_STEPS; ++i) {
 		int alpha = 255 * i / FADE_STEPS;
 		if (in) {
@@ -262,7 +440,8 @@ static void sdl2_transition_screen(enum sys_transition_e type, bool open) {
 		r.y = (_screen_h - r.h) / 2;
 		SDL_RenderClear(_renderer);
 		if (r.w > 0 && r.h > 0) {
-			SDL_RenderCopy(_renderer, _texture, &r, &r);
+			const SDL_Rect rhd = hd_rect(&r);
+			SDL_RenderCopy(_renderer, _texture, &rhd, &rhd);
 			SDL_Rect clip;
 			if (SDL_IntersectRect(&r, &_sprites_cliprect, &clip)) {
 				const SDL_Rect saved = _sprites_cliprect;
@@ -306,15 +485,78 @@ static void sdl2_copy_bitmap(const uint8_t *p, int w, int h) {
 			_screen_buffer[i] = _screen_palette[p[i]];
 		}
 	}
-	SDL_UpdateTexture(_texture, 0, _screen_buffer, _screen_w * sizeof(uint32_t));
+	upload_screen();
+}
+
+static void upload_screen() {
+	if (!_screen_buffer) {
+		return;
+	}
+	if (_hd > 1) {
+		xbr2x(_screen_buffer, _screen_w, _screen_h, _screen_w, _hd_buffer, _screen_w * 2);
+		SDL_UpdateTexture(_texture, 0, _hd_buffer, _screen_w * _hd * sizeof(uint32_t));
+	} else {
+		SDL_UpdateTexture(_texture, 0, _screen_buffer, _screen_w * sizeof(uint32_t));
+	}
+}
+
+/* HD: compose every foreground tile of the sprite list into the overlay, from the upscaled background */
+static void render_fg_overlay(const struct spritesheet_t *sheet) {
+	const int W = _screen_w * _hd, H = _screen_h * _hd;
+	memset(_fg_buffer, 0, W * H * sizeof(uint32_t));
+	for (int i = 0; i < _sprites_count; ++i) {
+		const struct sprite_t *spr = &_sprites[i];
+		if (&_spritesheets[spr->sheet] != sheet || spr->num >= sheet->count) {
+			continue;
+		}
+		const SDL_Rect *r = &sheet->r[spr->num];
+		const int x0 = spr->x * 2, y0 = spr->y * 2;
+		for (int y = 0; y < r->h * 2; ++y) {
+			const int dy = y0 + y;
+			if (dy < 0 || dy >= H) {
+				continue;
+			}
+			const uint8_t *m = sheet->mask + (r->y * 2 + y) * sheet->w * 2 + r->x * 2;
+			for (int x = 0; x < r->w * 2; ++x) {
+				const int dx = x0 + x;
+				if (dx < 0 || dx >= W || m[x] == 0) {
+					continue;
+				}
+				const uint32_t a = MAX(m[x], _fg_buffer[dy * W + dx] >> 24);
+				_fg_buffer[dy * W + dx] = (a << 24) | (_hd_buffer[dy * W + dx] & 0xFFFFFF);
+			}
+		}
+	}
+	if (!_fg_texture) {
+		_fg_texture = SDL_CreateTexture(_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
+		SDL_SetTextureBlendMode(_fg_texture, SDL_BLENDMODE_BLEND);
+	}
+	SDL_UpdateTexture(_fg_texture, 0, _fg_buffer, W * sizeof(uint32_t));
+	const SDL_Rect dst = { _shake_dx * _hd, _shake_dy * _hd, W, H };
+	SDL_RenderCopy(_renderer, _fg_texture, 0, &dst);
 }
 
 static void render_sprites() {
-	SDL_RenderSetClipRect(_renderer, &_sprites_cliprect);
+	const SDL_Rect clip = hd_rect(&_sprites_cliprect);
+	SDL_RenderSetClipRect(_renderer, &clip);
+	bool fg_done = false;
 	for (int i = 0; i < _sprites_count; ++i) {
 		const struct sprite_t *spr = &_sprites[i];
 		struct spritesheet_t *sheet = &_spritesheets[spr->sheet];
 		if (spr->num >= sheet->count) {
+			continue;
+		}
+		if (_hd > 1 && sheet->data && (sheet->dirty || (!sheet->texture && !sheet->mask))) {
+			build_hd_sheet(sheet);
+		}
+		if (!sheet->texture && !(_hd > 1 && sheet->tiles)) {
+			continue;
+		}
+		if (_hd > 1 && sheet->tiles) {
+			if (!fg_done) {
+				fg_done = true;
+				render_fg_overlay(sheet);
+			}
 			continue;
 		}
 		SDL_Rect r;
@@ -322,10 +564,12 @@ static void render_sprites() {
 		r.y = spr->y + _shake_dy;
 		r.w = sheet->r[spr->num].w;
 		r.h = sheet->r[spr->num].h;
+		r = hd_rect(&r);
+		const SDL_Rect src = hd_rect(&sheet->r[spr->num]);
 		if (!spr->xflip) {
-			SDL_RenderCopy(_renderer, sheet->texture, &sheet->r[spr->num], &r);
+			SDL_RenderCopy(_renderer, sheet->texture, &src, &r);
 		} else {
-			SDL_RenderCopyEx(_renderer, sheet->texture, &sheet->r[spr->num], &r, 0., 0, SDL_FLIP_HORIZONTAL);
+			SDL_RenderCopyEx(_renderer, sheet->texture, &src, &r, 0., 0, SDL_FLIP_HORIZONTAL);
 		}
 	}
 	SDL_RenderSetClipRect(_renderer, 0);
@@ -333,17 +577,50 @@ static void render_sprites() {
 
 static void render_frame() {
 	SDL_Rect r;
-	r.x = _shake_dx;
-	r.y = _shake_dy;
-	r.w = _screen_w;
-	r.h = _screen_h;
+	r.x = _shake_dx * _hd;
+	r.y = _shake_dy * _hd;
+	r.w = _screen_w * _hd;
+	r.h = _screen_h * _hd;
 	SDL_RenderClear(_renderer);
 	SDL_RenderCopy(_renderer, _texture, 0, &r);
 	render_sprites();
 }
 
+/* testing: BLUES_DUMP_FRAMES=<dir> saves every 24th presented frame as a BMP */
+static void dump_frame() {
+	static const char *dir;
+	static int checked, counter;
+	if (!checked) {
+		checked = 1;
+		dir = getenv("BLUES_DUMP_FRAMES");
+	}
+	static int every = 24;
+	if (checked == 1) {
+		checked = 2;
+		const char *e = getenv("BLUES_DUMP_EVERY");
+		if (e && atoi(e) > 0) {
+			every = atoi(e);
+		}
+	}
+	if (!dir || (counter++ % every) != 0) {
+		return;
+	}
+	int w, h;
+	SDL_GetRendererOutputSize(_renderer, &w, &h);
+	SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+	if (surface) {
+		if (SDL_RenderReadPixels(_renderer, 0, SDL_PIXELFORMAT_ARGB8888, surface->pixels, surface->pitch) == 0) {
+			char path[1024];
+			snprintf(path, sizeof(path), "%s/frame%05d_%07u.bmp", dir, counter, (unsigned)SDL_GetTicks());
+			SDL_SaveBMP(surface, path);
+		}
+		SDL_FreeSurface(surface);
+	}
+}
+
 static void sdl2_update_screen() {
 	render_frame();
+	dump_frame();
 	SDL_RenderPresent(_renderer);
 }
 
@@ -351,16 +628,17 @@ static void render_pause_overlay() {
 	render_frame();
 	SDL_SetRenderDrawBlendMode(_renderer, SDL_BLENDMODE_BLEND);
 	SDL_SetRenderDrawColor(_renderer, 0, 0, 0, 160);
-	SDL_Rect r = { 0, 0, _screen_w, _screen_h };
+	const int sw = _screen_w * _hd, sh = _screen_h * _hd;
+	SDL_Rect r = { 0, 0, sw, sh };
 	SDL_RenderFillRect(_renderer, &r);
 	/* pause icon: two vertical bars */
-	const int bar_w = _screen_w / 53;
-	const int bar_h = _screen_h / 8;
+	const int bar_w = sw / 53;
+	const int bar_h = sh / 8;
 	const int gap = bar_w;
 	SDL_SetRenderDrawColor(_renderer, 255, 255, 255, 220);
-	SDL_Rect bar = { (_screen_w - gap) / 2 - bar_w, (_screen_h - bar_h) / 2, bar_w, bar_h };
+	SDL_Rect bar = { (sw - gap) / 2 - bar_w, (sh - bar_h) / 2, bar_w, bar_h };
 	SDL_RenderFillRect(_renderer, &bar);
-	bar.x = (_screen_w + gap) / 2;
+	bar.x = (sw + gap) / 2;
 	SDL_RenderFillRect(_renderer, &bar);
 	SDL_RenderPresent(_renderer);
 }
@@ -440,6 +718,9 @@ static void handle_keyevent(const SDL_Keysym *keysym, bool keydown, bool repeat,
 	case SDLK_3:
 		input->digit3 = keydown;
 		break;
+	case SDLK_4:
+		input->digit4 = keydown;
+		break;
 	case SDLK_BACKSPACE:
 		if (keydown && !repeat) {
 			input->hex = 0x7F;
@@ -449,6 +730,29 @@ static void handle_keyevent(const SDL_Keysym *keysym, bool keydown, bool repeat,
 		if (!keydown) {
 			*paused = !*paused;
 		}
+		break;
+	case SDLK_KP_5: /* original: second fire button, look ahead */
+		input->look = keydown;
+		break;
+	case SDLK_F1:
+		input->f1 = keydown;
+		break;
+	case SDLK_F2:
+		input->f2 = keydown;
+		break;
+	case SDLK_LCTRL:
+	case SDLK_RCTRL:
+		input->ctrl = keydown;
+		break;
+	case SDLK_LALT:
+	case SDLK_RALT:
+		input->alt = keydown;
+		break;
+	case SDLK_w:
+		input->key_w = keydown;
+		break;
+	case SDLK_e:
+		input->key_e = keydown;
 		break;
 	}
 }
@@ -653,7 +957,77 @@ static int handle_event(const SDL_Event *ev, bool *paused) {
 	return 0;
 }
 
+/* testing: BLUES_TEST_INPUT=1 taps fire every 2 s for the first 30 s (skips the screens and
+ * starts level 1), then holds right with a jump every 3 s */
+static void test_input() {
+	static int enabled = -1;
+	static uint32_t start;
+	if (enabled < 0) {
+		enabled = getenv("BLUES_TEST_INPUT") != 0;
+		start = SDL_GetTicks();
+	}
+	/* BLUES_TEST_KEYS="ms:key,..." presses each key for 150 ms (space, esc, 1-4, up, down, left, right) */
+	static const char *script;
+	if (enabled == 0 && !script) {
+		script = getenv("BLUES_TEST_KEYS");
+		if (!script) {
+			script = "";
+		}
+	}
+	if (script && *script) {
+		const uint32_t now = SDL_GetTicks() - start;
+		bool space = false, esc = false, d[4] = { false, false, false, false };
+		uint8_t dir = 0;
+		const char *p = script;
+		while (*p) {
+			char key[16];
+			unsigned ms;
+			int n = 0;
+			if (sscanf(p, "%u:%15[^,]%n", &ms, key, &n) != 2) {
+				break;
+			}
+			p += n;
+			if (*p == ',') {
+				++p;
+			}
+			if (now < ms || now >= ms + 150) {
+				continue;
+			}
+			if (!strcmp(key, "space")) space = true;
+			else if (!strcmp(key, "esc")) esc = true;
+			else if (key[0] >= '1' && key[0] <= '4' && !key[1]) d[key[0] - '1'] = true;
+			else if (!strcmp(key, "up")) dir |= INPUT_DIRECTION_UP;
+			else if (!strcmp(key, "down")) dir |= INPUT_DIRECTION_DOWN;
+			else if (!strcmp(key, "left")) dir |= INPUT_DIRECTION_LEFT;
+			else if (!strcmp(key, "right")) dir |= INPUT_DIRECTION_RIGHT;
+		}
+		static bool prev_esc;
+		g_sys.input.space = space;
+		g_sys.input.direction = dir;
+		g_sys.input.digit1 = d[0];
+		g_sys.input.digit2 = d[1];
+		g_sys.input.digit3 = d[2];
+		g_sys.input.digit4 = d[3];
+		if (esc && !prev_esc) {
+			g_sys.input.escape = true;
+		}
+		prev_esc = esc;
+		return;
+	}
+	if (!enabled) {
+		return;
+	}
+	const uint32_t t = SDL_GetTicks() - start;
+	if (t < 30000) {
+		g_sys.input.space = (t % 2000) < 200;
+	} else {
+		g_sys.input.space = false;
+		g_sys.input.direction = INPUT_DIRECTION_RIGHT | (((t % 3000) < 400) ? INPUT_DIRECTION_UP : 0);
+	}
+}
+
 static void sdl2_process_events() {
+	test_input();
 	bool paused = false;
 	while (1) {
 		SDL_Event ev;
@@ -721,16 +1095,47 @@ static void render_load_sprites(int spr_type, int count, const struct sys_rect_t
 		rect->w = r[i].w;
 		rect->h = r[i].h;
 	}
-	SDL_Surface *surface = SDL_CreateRGBSurface(0, w, h, 8, 0x0, 0x0, 0x0, 0x0);
+	/* the indexed pixels are kept, to switch the HD mode on and off */
+	sheet->data = (uint8_t *)malloc(w * h);
+	memcpy(sheet->data, data, w * h);
+	sheet->w = w;
+	sheet->h = h;
+	sheet->color_key = color_key;
+	sheet->tiles = (spr_type == RENDER_SPR_FG);
+	sheet->update_pal = update_pal;
+	setup_sheet(sheet);
+}
+
+/* (re)create the textures of a sheet for the current mode */
+static void setup_sheet(struct spritesheet_t *sheet) {
+	if (!sheet->data) {
+		return;
+	}
+	if (sheet->texture) {
+		SDL_DestroyTexture(sheet->texture);
+		sheet->texture = 0;
+	}
+	if (sheet->surface) {
+		SDL_FreeSurface(sheet->surface);
+		sheet->surface = 0;
+	}
+	free(sheet->mask);
+	sheet->mask = 0;
+	if (_hd > 1) {
+		/* HD: the 2x texture is built when first drawn */
+		sheet->dirty = true;
+		return;
+	}
+	SDL_Surface *surface = SDL_CreateRGBSurface(0, sheet->w, sheet->h, 8, 0x0, 0x0, 0x0, 0x0);
 	SDL_SetSurfacePalette(surface, _palette);
-	SDL_SetColorKey(surface, 1, color_key);
+	SDL_SetColorKey(surface, 1, sheet->color_key);
 	SDL_LockSurface(surface);
-	for (int y = 0; y < h; ++y) {
-		memcpy(((uint8_t *)surface->pixels) + y * surface->pitch, data + y * w, w);
+	for (int y = 0; y < sheet->h; ++y) {
+		memcpy(((uint8_t *)surface->pixels) + y * surface->pitch, sheet->data + y * sheet->w, sheet->w);
 	}
 	SDL_UnlockSurface(surface);
 	sheet->texture = SDL_CreateTextureFromSurface(_renderer, surface);
-	if (update_pal) { /* update texture on palette change */
+	if (sheet->update_pal) { /* update texture on palette change */
 		sheet->surface = surface;
 	} else  {
 		SDL_FreeSurface(surface);
@@ -740,6 +1145,8 @@ static void render_load_sprites(int spr_type, int count, const struct sys_rect_t
 static void render_unload_sprites(int spr_type) {
 	struct spritesheet_t *sheet = &_spritesheets[spr_type];
 	free(sheet->r);
+	free(sheet->data);
+	free(sheet->mask);
 	if (sheet->surface) {
 		SDL_FreeSurface(sheet->surface);
 	}
@@ -801,4 +1208,7 @@ struct sys_t g_sys = {
 	.render_clear_sprites = render_clear_sprites,
 	.render_set_sprites_clipping_rect = render_set_sprites_clipping_rect,
 	.print_log = print_log,
+	.set_hd_mode = sdl2_set_hd_mode,
+	.get_hd_mode = sdl2_get_hd_mode,
+	.get_pref_path = sdl2_get_pref_path,
 };

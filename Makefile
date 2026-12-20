@@ -11,7 +11,7 @@ P2 := bosses.c game.c level.c monsters.c resource.c screen.c sound.c staticres.c
 BB_SRCS := $(foreach f,$(BB),bb/$f)
 JA_SRCS := $(foreach f,$(JA),ja/$f)
 P2_SRCS := $(foreach f,$(P2),p2/$f)
-TOP_SRCS := main.c mixer.c sys_sdl2.c util.c
+TOP_SRCS := main.c mixer.c sys_sdl2.c util.c xbr.c
 SRCS := $(BB_SRCS) $(JA_SRCS) $(P2_SRCS) $(TOP_SRCS)
 OBJS := $(SRCS:.c=.o)
 DEPS := $(SRCS:.c=.d)

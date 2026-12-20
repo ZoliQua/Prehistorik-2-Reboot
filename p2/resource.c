@@ -40,6 +40,7 @@ void res_init(const char *path, int vga_size) {
 	g_res.maps     = load_file("MAP.SQZ");
 	g_res.motif    = load_file("MOTIF.SQZ");
 	g_res.allfonts = load_file("ALLFONTS.SQZ");
+	g_res.allfontslen = g_uncompressed_size;
 	g_res.sprites  = load_file("SPRITES.SQZ");
 	g_res.frontdat = load_file("FRONT.SQZ");
 	g_res.frontlen = g_uncompressed_size;

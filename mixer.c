@@ -16,9 +16,15 @@ struct mixerchannel_t {
 static const int _rate = SYS_AUDIO_FREQ;
 static struct mixerchannel_t _channel;
 static ModPlugFile *_mpf;
+static mix_custom_cb _custom_cb;
+static void *_custom_param;
 
 static void mix(void *param, uint8_t *buf, int len) {
 	memset(buf, 0, len);
+	if (_custom_cb) {
+		_custom_cb(_custom_param, (int16_t *)buf, len / sizeof(int16_t), _rate);
+		return;
+	}
 	if (_mpf) {
 		const int count = ModPlug_Read(_mpf, buf, len);
 		if (count == 0) {
@@ -86,9 +92,17 @@ static void play_music(const uint8_t *data, uint32_t size) {
 	g_sys.unlock_audio();
 }
 
+static void set_custom_mixer(mix_custom_cb cb, void *param) {
+	g_sys.lock_audio();
+	_custom_cb = cb;
+	_custom_param = param;
+	g_sys.unlock_audio();
+}
+
 struct mixer_t g_mix = {
 	.init = mixer_init,
 	.fini = mixer_fini,
 	.play_sound = play_sound,
 	.play_music = play_music,
+	.set_custom_mixer = set_custom_mixer,
 };

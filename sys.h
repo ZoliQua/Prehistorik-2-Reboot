@@ -22,8 +22,11 @@ struct input_t {
 	bool escape;
 	bool space;
 	bool jump;
-	bool digit1, digit2, digit3;
+	bool digit1, digit2, digit3, digit4;
 	char hex; /* last pressed 0-9A-F key, consumed by the game */
+	bool look; /* second fire button: keypad 5 or joystick button 2 */
+	bool f1, f2; /* p2: lose a life, quit to game over */
+	bool ctrl, alt, key_w, key_e; /* p2: Ctrl+Alt+W credits, Ctrl+Alt+E photos */
 };
 
 typedef void (*sys_audio_cb)(void *, uint8_t *data, int len);
@@ -66,6 +69,13 @@ struct sys_t {
 	void	(*render_clear_sprites)();
 	void	(*render_set_sprites_clipping_rect)(int x, int y, int w, int h);
 	void	(*print_log)(FILE *fp, const char *s);
+	/* optional (may be 0): HD (2x upscaled) graphics on/off */
+	void	(*set_hd_mode)(bool on);
+	bool	(*get_hd_mode)();
+	/* optional (may be 0): directory for the settings file, ends with '/'; storage_changed is
+	 * called after writing there */
+	const char *	(*get_pref_path)();
+	void	(*storage_changed)();
 };
 
 extern struct sys_t g_sys;

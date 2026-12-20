@@ -120,12 +120,14 @@ struct vars_t {
 	} random;
 	struct {
 		uint8_t key_left, key_right, key_down, key_up, key_space, key_jump;
+		uint8_t key_look; /* original DS:27e9, joystick button 2 / second fire key: look ahead */
 		uint8_t key_vdir, key_hdir;
 		uint16_t demo_offset;
 		uint8_t demo_mask, demo_counter;
 	} input;
 
 	uint8_t level_num;
+	bool beginner_flag; /* original DS:b198 == 0 ('BEGINNER' mode); false = expert (default) */
 	uint32_t score;
 	uint16_t score_extra_life;
 
@@ -327,6 +329,8 @@ extern uint16_t	random_get_number3(uint16_t x);
 
 /* level.c */
 extern void	do_level();
+extern void	level_redraw_screen();
+extern void	do_photos_screen();
 extern uint8_t	level_get_tile(uint16_t offset);
 extern void	level_player_die();
 extern bool	level_objects_collide(const struct object_t *, const struct object_t *);

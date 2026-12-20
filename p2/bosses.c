@@ -14,7 +14,7 @@ static void level_update_objects_boss_energy(int count) {
 		for (int i = 0; i < count; ++i) {
 			struct object_t *obj = &g_vars.objects_tbl[108 + i];
 			obj->spr_num = 0x135;
-			obj->x_pos = 8 + i * 5;
+			obj->x_pos = 13 + i * 5; /* original: 1020:7599, AX=13 (music number) reused as first X */
 			obj->y_pos = 170;
 		}
 	}
@@ -139,7 +139,7 @@ static void level_update_boss_gorilla_init_objects(const uint16_t *p) {
 	}
 	if (g_vars.boss.hdir) {
 		for (int i = 0; i < 5; ++i) {
-			g_vars.boss.parts[i].spr_num |= 0x8000;
+			g_vars.boss.parts[i].spr_num ^= 0x8000; /* original: 1020:94ba, xor: pre-mirrored limbs flip back */
 		}
 	}
 	for (int i = 0; i < 5; ++i) {
@@ -169,7 +169,7 @@ static bool level_update_boss_gorilla_collides_obj3(struct object_t *obj) {
 		return false;
 	}
 	const int spr_num = g_vars.boss.obj1->spr_num & 0x1FFF;
-	if ((spr_num == 0x196 || spr_num == 0x195) && level_objects_collide(obj, g_vars.boss.obj1)) {
+	if ((spr_num == 0x19D || spr_num == 0x19C) && level_objects_collide(obj, g_vars.boss.obj1)) { /* original: 1020:8192, raised arm blocks */
 		obj->spr_num = 0xFFFF;
 		return false;
 	}
@@ -198,7 +198,7 @@ static void level_update_boss_gorilla_helper2() {
 		g_res.level.boss_energy -= g_vars.player_club_power;
 		if (g_res.level.boss_energy < 0) {
 			g_res.level.boss_state = 6;
-			g_vars.boss.y_velocity = -240;
+			g_vars.boss.y_velocity = -128; /* original: 1020:8144 */
 			break;
 		}
 		if (g_vars.player_club_power > 20) {
@@ -364,6 +364,7 @@ static void level_update_boss_gorilla() {
 		}
 	} else if (g_res.level.boss_state == 3) { /* attack player */
 		level_update_boss_gorilla_hit_player();
+		++g_vars.boss.state_counter; /* original: 1020:7373 */
 		const int counter = (abs(g_res.level.boss_energy - 50) > 25) ? 66 : 154;
 		if (g_vars.boss.state_counter > counter) {
 			g_vars.boss.state_counter = 0;
@@ -547,7 +548,7 @@ static void level_update_boss_tree() {
 			0x3FF, 0x788, 0x1AD, 0x3D9, 0x79B, 0x1AE, 0x3FF, 0x7A8, 0x1AF,
 			0x405, 0x7A9, 0x1B7, 0, 0, 0xFFFF
 		};
-		const uint16_t *p = &pos2_data[g_vars.boss_level5.state * 6];
+		const uint16_t *p = &pos2_data[g_vars.boss_level5.unk6 * 6]; /* original: 1020:6dee, indexed by unk6 */
 		g_vars.objects_tbl[105].x_pos = p[0];
 		g_vars.objects_tbl[105].y_pos = p[1];
 		g_vars.objects_tbl[105].spr_num = p[2];
@@ -580,6 +581,9 @@ static void level_update_boss_tree() {
 			g_vars.boss_level5.spr103_pos = 0;
 		}
 	}
+	/* original: 1020:6e6d..6fbb, the bounce on the tree (6f8f) runs on every frame, except a tick frame
+	 * where the player touches the tree (that one pushes/hurts instead) */
+	bool check_bounce = true;
 	if (g_vars.boss_level5.unk1 >= 1) {
 		if (g_vars.boss_level5.unk1 == 1) {
 			g_vars.boss_level5.unk6 = 2;
@@ -608,7 +612,7 @@ static void level_update_boss_tree() {
 					leaf->y_pos = obj_player->y_pos - 150;
 					const uint8_t r = random_get_number();
 					const int dx = r & 0x7C;
-					leaf->x_pos = obj_player->x_pos + (((r & 4) != 0) ? dx : -dx);
+					leaf->x_pos = obj_player->x_pos + (((r & 4) != 0) ? -dx : dx); /* original: 1020:6ee9, bit 2 set = left */
 					leaf->y_delta = ((r & 3) + 1) << 4;
 					leaf->x_delta = 0;
 					leaf->dir = 4;
@@ -625,6 +629,7 @@ static void level_update_boss_tree() {
 		}
 		if (g_vars.restart_level_flag == 0) {
 			if (level_objects_collide(obj_player, &g_vars.objects_tbl[107]) || level_objects_collide(obj_player, &g_vars.objects_tbl[106])) {
+				check_bounce = false;
 				if (obj_player->y_pos <= 1979) {
 					obj_player->data.p.y_velocity = -160;
 				} else {
@@ -639,7 +644,8 @@ static void level_update_boss_tree() {
 				}
 			}
 		}
-	} else if (g_vars.restart_level_flag == 0) {
+	}
+	if (check_bounce && g_vars.restart_level_flag == 0) {
 		if (level_objects_collide(obj_player, &g_vars.objects_tbl[107]) && g_vars.player_jump_monster_flag) {
 			obj_player->data.p.y_velocity = g_vars.input.key_up ? -128 : -64;
 		}
@@ -798,7 +804,7 @@ static void level_update_boss_minotaur() {
 		if (obj->spr_num == 0xFFFF) {
 			continue;
 		}
-		if (obj->x_pos >= 235 || obj->y_pos >= 80) {
+		if ((uint16_t)(obj->x_pos - 185) >= 50 || (uint16_t)(obj->y_pos - 30) >= 50) { /* original: 1020:6b4f, x 185..234, y 30..79 */
 			continue;
 		}
 		g_vars.boss_level9.seq = &boss_minotaur_seq_data[0x19];
@@ -844,7 +850,7 @@ void boss_update() {
 	if (g_res.level.boss_state != 0xFF) {
 		level_update_boss_gorilla();
 	}
-	if (g_vars.level_num == 5 && (g_res.level.scrolling_mask & ~1) == 0) {
+	if (g_vars.level_num == 5 && (g_res.level.scrolling_mask & ~1) == 0 && g_vars.boss_level5.state != 3) { /* original: 1020:683a */
 		level_update_boss_tree();
 	}
 	if (g_vars.level_num == 9) {

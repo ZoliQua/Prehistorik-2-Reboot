@@ -10,7 +10,6 @@ static const bool _score_8_digits = true; /* maximum score 99.999.999 */
 
 static const bool _demo_inputs = false;
 
-static const bool _expert = true;
 
 static const bool _redraw_panel = true;
 
@@ -179,11 +178,15 @@ static void load_level_data_init_secret_bonus_tiles() {
 			++count;
 		}
 	}
-	g_vars.level_complete_secrets_count = count;
+	/* original: 1020:3ed0, the secrets total accumulates over the sublevel chain */
+	g_vars.level_complete_secrets_count += count;
 }
 
 static int compare_level_item_x_pos(const void *item1, const void *item2) {
-	return ((const struct level_item_t *)item1)->x_pos < ((const struct level_item_t *)item2)->x_pos;
+	/* original: 1020:40f6, sort the item pointers by unsigned x_pos ascending */
+	const struct level_item_t *a = *(const struct level_item_t * const *)item1;
+	const struct level_item_t *b = *(const struct level_item_t * const *)item2;
+	return (int)(uint16_t)a->x_pos - (int)(uint16_t)b->x_pos;
 }
 
 static void load_level_data_init_password_items() {
@@ -191,7 +194,7 @@ static void load_level_data_init_password_items() {
 	int count = 0;
 	for (int i = 0; i < MAX_LEVEL_ITEMS; ++i) {
 		struct level_item_t *item = &g_res.level.items_tbl[i];
-		const uint16_t num = item->spr_num - 283;
+		const uint16_t num = (item->spr_num & 0x1FFF) - 283; /* original: 1020:40c8 */
 		if (num > 15) { /* not 0-9A-F */
 			continue;
 		}
@@ -202,7 +205,7 @@ static void load_level_data_init_password_items() {
 	}
 	qsort(items_ptr_tbl, count, sizeof(struct level_item_t *), compare_level_item_x_pos);
 	/* level password */
-	const uint16_t r = random_get_number3(g_vars.level_num + (_expert ? 10 : 0));
+	const uint16_t r = random_get_number3(g_vars.level_num + (g_vars.beginner_flag ? 0 : 10)); /* original: 1020:410f */
 	for (int j = 0; j < count; j += 4) {
 		for (int i = 0; i < 4; ++i) {
 			struct level_item_t *item = items_ptr_tbl[j + i];
@@ -275,14 +278,27 @@ static void load_level_data(int num) {
 	load_level_data_init_transparent_tiles();
 	g_vars.snow.pattern = (g_vars.level_num != 15) ? snow_pattern1_data : snow_pattern2_data;
 	g_vars.snow.counter = 0;
+	/* original: 1020:3ee3, the completion counters restart for the main levels; the
+	 * continuation sublevels (>= 11) keep the found counts and halve the totals */
+	if (num <= 10) {
+		g_vars.level_complete_secrets_count = 0;
+		g_vars.level_complete_bonuses_count = 0;
+		g_vars.level_current_secrets_count = 0;
+		g_vars.level_current_bonuses_count = 0;
+	} else {
+		g_vars.level_complete_secrets_count >>= 1;
+		g_vars.level_complete_bonuses_count >>= 1;
+	}
 	g_vars.tilemap_start_x_pos = g_res.level.start_x_pos;
 	g_vars.tilemap_start_y_pos = g_res.level.start_y_pos;
 	load_level_data_fix_items_spr_num();
 	load_level_data_fix_monsters_spr_num();
 	load_level_data_init_secret_bonus_tiles();
 	load_level_data_init_password_items();
-	g_res.restart = g_res.level;
 	load_level_data_init_columns();
+	/* original: 1020:4065, restart copy restored by level_reset (taken after the columns
+	 * init here so the computed column buffer offsets survive the restore) */
+	g_res.restart = g_res.level;
 	int count = 0;
 	for (int i = 0; i < MAX_LEVEL_ITEMS; ++i) {
 		struct level_item_t *item = &g_res.level.items_tbl[i];
@@ -293,7 +309,7 @@ static void load_level_data(int num) {
 			}
 		}
 	}
-	g_vars.level_complete_bonuses_count = count;
+	g_vars.level_complete_bonuses_count += count; /* original: 1020:409d */
 	if (g_vars.level_num < 10 && next_level_tbl[g_vars.level_num] != 0xFF) {
 		g_vars.level_complete_bonuses_count *= 2;
 		g_vars.level_complete_secrets_count *= 2;
@@ -596,13 +612,25 @@ static void level_init_tilemap() {
 	video_transition_open();
 }
 
+/* original: 1020:65d6, lives are capped at 99 */
+static void level_player_add_life() {
+	if (g_vars.player_lifes < 99) {
+		++g_vars.player_lifes;
+	}
+}
+
 void level_player_die() {
-	g_vars.restart_level_flag = 2;
+	/* original: 1020:65b3, only one life is lost per restart, even if several deadly
+	 * tiles or monsters are touched in the same frame */
+	if (g_vars.restart_level_flag != 0) {
+		return;
+	}
 	if (g_vars.player_lifes != 0) {
 		if ((g_options.cheats & CHEATS_UNLIMITED_LIFES) == 0) {
 			--g_vars.player_lifes;
 			g_vars.player_energy = 0;
 		}
+		g_vars.restart_level_flag = 2;
 	} else {
 		g_vars.player_death_flag = 1;
 	}
@@ -642,7 +670,9 @@ static void level_init_object_hit_from_xy_pos(int16_t x_pos, int16_t y_pos) {
 }
 
 static void level_update_tile_type_2(bool tile_flag) {
-	if (g_vars.level_num == 14) {
+	/* original: 1020:5b18, the level 14 shortcut is only taken when leaving the screen,
+	 * deadly tiles (1020:65af) always go through the normal death */
+	if (!tile_flag && g_vars.level_num == 14) {
 		g_vars.player_death_flag = 0xFF;
 		return;
 	}
@@ -650,12 +680,11 @@ static void level_update_tile_type_2(bool tile_flag) {
 		return;
 	}
 	level_player_die();
-	g_vars.restart_level_flag = 2;
 }
 
 static int level_get_tile_player_offset(uint8_t attr) {
 	if ((attr & 0x30) == 0) {
-		return attr;
+		return (int8_t)attr; /* original: 1020:6440, attribute is sign extended (cbw) */
 	}
 	int x = (g_vars.objects_tbl[1].x_pos & 15) / 3;
 	if (attr & 0x10) {
@@ -842,7 +871,8 @@ static void level_update_tile0(uint16_t offset) {
 		print_warning("Unhandled level_update_tile0 attr1 %d", attr1);
 		break;
 	}
-	if (offset < 0x100 || g_vars.objects_tbl[1].data.p.y_velocity >= 0) {
+	/* original: 1020:5c0f, the head/wall test is skipped only while falling (jg) */
+	if (offset < 0x100 || g_vars.objects_tbl[1].data.p.y_velocity > 0) {
 		return;
 	}
 	offset -= 0x100;
@@ -920,6 +950,22 @@ static void level_update_tile1(uint16_t offset) {
 	case 2:
 		level_update_tile_type_2(1);
 		break;
+	/* original: 1020:5ca4, types 3..7 go through the same handlers as tile_attributes1 */
+	case 3:
+		level_update_tile_attr1_type_0(offset);
+		break;
+	case 4:
+		level_update_tile_attr1_type_1(offset);
+		break;
+	case 5:
+		level_update_tile_attr1_type_2(offset);
+		break;
+	case 6:
+		level_update_tile_attr1_type_3(offset);
+		break;
+	case 7:
+		level_update_tile_attr1_type_4(offset);
+		break;
 	default:
 		print_warning("Unhandled level_update_tile1 type %d", type);
 		break;
@@ -934,8 +980,8 @@ static void level_update_tile2(uint16_t offset) {
 		case 2:
 			level_update_tile_type_2(1);
 			break;
-		default:
-			print_warning("Unhandled level_update_tile2 type %d", type);
+		case 4: /* original: 1020:5cc6 */
+			level_update_tile_attr1_type_1(offset);
 			break;
 		}
 	}
@@ -953,6 +999,33 @@ static void level_reset_objects() {
 }
 
 static void level_reset() {
+	/* original: 1020:5251, restore the level state (items, monsters, bonuses, gates, columns, platforms) */
+	g_res.level = g_res.restart;
+	/* original: 1020:5247, clears the state block DS:6BC4..6C0B */
+	g_vars.player_flying_counter = 0;
+	g_vars.player_runup_counter = 0;
+	g_vars.bonus_energy_counter = 0;
+	g_vars.player_prev_y_pos = 0;
+	g_vars.monster.type0_hdir = 0;
+	g_vars.player_club_anim_duration = 0;
+	g_vars.player_club_powerup_duration = 0;
+	g_vars.player_current_anim_type = 0;
+	g_vars.player_anim_0x40_flag = 0;
+	g_vars.player_anim2_counter = 0;
+	g_vars.player_jumping_counter = 0;
+	g_vars.player_moving_counter = 0;
+	g_vars.level_draw_counter = 0;
+	g_vars.player_hit_monster_counter = 0;
+	g_vars.shake_screen_counter = 0;
+	g_vars.shake_screen_voffset = 0;
+	g_vars.player_update_counter = 0;
+	g_vars.player_tile_flags = 0;
+	g_vars.snow.value = 0;
+	g_vars.level_force_x_scroll_flag = 0;
+	g_vars.player_bonus_letters_blinking_counter = 0;
+	g_vars.light.state = 0;
+	g_vars.light.palette_counter = 0;
+	g_vars.input.key_hdir = g_vars.input.key_vdir = 0;
 	g_vars.tilemap_noscroll_flag = 0;
 	g_vars.player_nojump_counter = 0;
 	g_vars.player_action_counter = 0;
@@ -1083,6 +1156,7 @@ void level_add_object23_bonus(int x_vel, int y_vel, int count) {
 }
 
 bool level_objects_collide(const struct object_t *si, const struct object_t *di) {
+	g_vars.player_jump_monster_flag = 0; /* original: 1020:8d81 */
 	const int dx = abs(si->x_pos - di->x_pos);
 	if (dx >= 64) {
 		return false;
@@ -1142,7 +1216,7 @@ static void level_monster_die(struct object_t *obj, struct level_monster_t *m, s
 	do {
 		struct object_t *score_obj = level_add_object75_score(obj, num);
 		if (score_obj) {
-			score_obj->data.t.counter = count << 2;
+			score_obj->data.t.counter -= count << 2; /* original: 1020:8c72, 44 - 4*count .. 40 */
 		}
 		obj->y_pos += 7;
 		obj->x_pos += 9;
@@ -1187,7 +1261,7 @@ static bool level_collide_axe_monsters(struct object_t *axe_obj) {
 		if (!level_objects_collide(axe_obj, obj)) {
 			continue;
 		}
-		obj->data.m.flags |= 0x40;
+		obj->spr_num |= 0x4000; /* original: 1020:8c41, hit marker */
 		obj->data.m.energy -= g_vars.player_club_power;
 		if (obj->data.m.energy < 0) {
 			play_sound(2);
@@ -1227,6 +1301,7 @@ void level_add_bonuses_4x() {
 }
 
 static bool level_update_found_bonus_tile(struct level_bonus_t *bonus) {
+	++g_vars.level_current_secrets_count; /* original: 1020:8b77 */
 	const uint16_t pos = bonus->pos;
 	bonus->pos = 0xFFFF;
 	level_set_tile(pos, bonus->tile_num1);
@@ -1243,8 +1318,9 @@ static bool level_update_found_bonus_tile(struct level_bonus_t *bonus) {
 
 static bool level_handle_bonuses_found(struct object_t *obj, struct level_bonus_t *bonus) {
 	const uint16_t pos = bonus->pos;
-	const int y_pos = ((pos >> 8)   << 4) + 8;
-	const int x_pos = ((pos & 0xFF) << 4) + 12;
+	/* original: 1020:8a66 */
+	const int x_pos = ((pos & 0xFF) << 4) + 8;
+	const int y_pos = ((pos >> 8)   << 4) + 12;
 	level_init_object_hit_from_xy_pos(x_pos, y_pos);
 	if (bonus->count & 0x80) {
 		--bonus->count;
@@ -1263,14 +1339,13 @@ static bool level_handle_bonuses_found(struct object_t *obj, struct level_bonus_
 		g_vars.current_bonus.spr_num = 110 + num;
 		g_vars.current_bonus.y_pos -= 112;
 		level_add_object23_bonus(0, 0, 1);
-		++g_vars.level_current_secrets_count;
 	} else {
 		static uint16_t draw_counter = 0;
-		const int diff = abs(g_vars.level_draw_counter - draw_counter);
-		draw_counter = g_vars.level_draw_counter;
+		const int diff = abs((int16_t)(g_vars.level_draw_counter - draw_counter));
 		if (diff < 6) {
 			return true;
 		}
+		draw_counter = g_vars.level_draw_counter; /* original: 1020:8ac6, only updated on a successful hit */
 		g_vars.current_bonus.x_pos = (pos & 0xFF) << 4;
 		g_vars.current_bonus.y_pos = (pos >> 8)   << 4;
 		int x_vel, count = 1;
@@ -1344,29 +1419,37 @@ static bool level_collide_axe_bonuses(struct object_t *obj) {
 		if (level_handle_bonuses_found(obj, bonus)) {
 			continue;
 		}
-		memset(g_vars.level_bonuses_count_tbl, 0, 80);
-		int count = 0;
-		const uint16_t pos = bonus->pos;
-		for (int j = 0; j < MAX_LEVEL_BONUSES; ++j) {
-			struct level_bonus_t *bonus2 = &g_res.level.bonuses_tbl[j];
-			if (bonus2->pos == 0xFFFF || bonus2->pos == pos) {
-				continue;
+		/* original: 1020:89f0, reveal all the secret blocks connected (8 directions) to the hit one */
+		memset(g_vars.level_bonuses_count_tbl, 0, sizeof(g_vars.level_bonuses_count_tbl));
+		uint16_t stack[MAX_LEVEL_BONUSES];
+		int sp = 0;
+		uint16_t pos = (bonus_y << 8) | bonus_x;
+		while (1) {
+			for (int j = 0; j < MAX_LEVEL_BONUSES; ++j) {
+				struct level_bonus_t *bonus2 = &g_res.level.bonuses_tbl[j];
+				const uint16_t pos2 = bonus2->pos;
+				if (pos2 == 0xFFFF || pos2 == pos) {
+					continue;
+				}
+				if (abs((int8_t)((pos2 & 0xFF) - (pos & 0xFF))) > 1) {
+					continue;
+				}
+				if (abs((int8_t)((pos2 >> 8) - (pos >> 8))) > 1) {
+					continue;
+				}
+				if (g_vars.level_bonuses_count_tbl[j] != 0) {
+					continue;
+				}
+				g_vars.level_bonuses_count_tbl[j] = 1;
+				stack[sp++] = pos2;
+				level_update_found_bonus_tile(bonus2);
 			}
-			if (abs((bonus2->pos & 0xFF) - bonus_x) > 1) {
-				continue;
+			if (sp == 0) {
+				break;
 			}
-			if (abs((bonus2->pos >> 8) - bonus_y) > 1) {
-				continue;
-			}
-			if (g_vars.level_bonuses_count_tbl[j] == 0) {
-				++g_vars.level_bonuses_count_tbl[j];
-				++g_vars.level_current_secrets_count;
-				++count;
-			}
+			pos = stack[--sp];
 		}
-		if (count == 0) {
-			return true;
-		}
+		return true;
 	}
 	return false;
 }
@@ -1538,7 +1621,7 @@ static void level_update_objects_monsters() {
 	}
 	for (int i = 0; i < g_res.level.monsters_count; ++i) {
 		struct level_monster_t *m = &g_res.level.monsters_tbl[i];
-		if (m->spr_num != 0xFFFF && (m->flags & 4) == 0 && (_expert || (m->type & 0x80) == 0)) {
+		if (m->spr_num != 0xFFFF && (m->flags & 4) == 0 && (!g_vars.beginner_flag || (m->type & 0x80) == 0)) {
 			const int type = m->type & 0x7F;
 			if (!monster_func2(type, m)) {
 				continue;
@@ -1620,7 +1703,11 @@ static void level_update_objects_bonuses() {
 			obj->x_pos = 0;
 			obj->x_velocity = -obj->x_velocity;
 		}
-		obj->y_pos += (obj->data.t.y_velocity >> 4);
+		if ((uint16_t)obj->x_pos >= 0x1000) { /* original: 1020:6149, right map border */
+			obj->x_velocity = -obj->x_velocity;
+		}
+		const int vy4 = obj->data.t.y_velocity >> 4; /* original: 1020:6157, previous velocity selects floor or wall test */
+		obj->y_pos += vy4;
 		const int dy = obj->data.t.y_velocity + 9;
 		if (dy < 256) {
 			obj->data.t.y_velocity = dy;
@@ -1635,8 +1722,8 @@ static void level_update_objects_bonuses() {
 			}
 			continue;
 		}
-		const uint16_t pos = ((obj->y_pos >> 4) << 8) | (obj->x_pos >> 4);
-		if (dy > 0) {
+		const uint16_t pos = (((obj->y_pos >> 4) & 0xFF) << 8) | ((obj->x_pos >> 4) & 0xFF);
+		if (vy4 > 0) {
 			const int tile_num = level_get_tile(pos);
 			uint8_t al = g_res.level.tile_attributes1[tile_num];
 			if (al != 0) {
@@ -1665,7 +1752,7 @@ static void level_update_objects_bonuses() {
 			continue;
 		}
 		if (num < 73) {
-			obj->spr_num = num + 1;
+			obj->spr_num = obj->spr_num + 1; /* original: 1020:61f5, keeps the 0x2000/0x8000 flags */
 		} else if (num == 73) {
 			obj->spr_num = 70;
 		}
@@ -1993,7 +2080,7 @@ static void level_update_player_anim_3_6_7(uint8_t al) {
 			dy = -32;
 			if (al != 3) {
 				dy = -48;
-				if (g_vars.level_draw_counter & 3) {
+				if ((g_vars.level_draw_counter & 3) == 0) { /* original: 1020:6001 */
 					level_init_object_hit_from_player_pos();
 				}
 			}
@@ -2025,8 +2112,9 @@ static void level_update_player_anim_3_6_7(uint8_t al) {
 				}
 				obj->spr_num = num;
 				obj->x_velocity = x_vel;
-				obj->x_pos = g_vars.objects_tbl[1].x_pos + (x_vel >> 4);
-				obj->y_pos = g_vars.objects_tbl[1].y_pos + (y_vel >> 4);
+				/* original: 1020:6051, thrown from the club sprite (previous frame position) */
+				obj->x_pos = g_vars.objects_tbl[0].x_pos + (x_vel >> 4);
+				obj->y_pos = g_vars.objects_tbl[0].y_pos + (y_vel >> 4);
 				g_vars.objects_tbl[0].spr_num = 0xFFFF;
 				return;
 			}
@@ -2071,7 +2159,8 @@ static void level_update_player_anim_0(uint8_t al) {
 	}
 	const int x_vel = abs(g_vars.objects_tbl[1].x_velocity);
 	if (x_vel >= 8) {
-		const bool same_direction = ((g_vars.objects_tbl[1].spr_num & 0x8000) != 0) && (g_vars.objects_tbl[1].x_velocity < 0);
+		/* original: 1020:5d1c, skid when facing the sliding direction (left or right) */
+		const bool same_direction = ((g_vars.objects_tbl[1].spr_num & 0x8000) != 0) == (g_vars.objects_tbl[1].x_velocity < 0);
 		if (same_direction) {
 			const uint8_t *anim = level_update_player_anim1_num(18, 36);
 			level_update_object_anim(anim);
@@ -2083,34 +2172,35 @@ static void level_update_player_anim_0(uint8_t al) {
 		}
 
 	} else if (x_vel == 0) {
-		if (g_vars.player_moving_counter >= 30) {
-			if ((g_vars.input.key_right & g_vars.input.key_left) == 0) {
-				/* player stopped moving, show exhausted animation */
-				g_vars.player_moving_counter -= 3;
-				const uint8_t *anim = level_update_player_anim1_num(16, 32);
-				level_update_object_anim(anim);
-				g_vars.objects_tbl[1].data.p.current_anim_num = 0;
-				return;
-			}
-		} else {
-			if ((g_vars.input.key_right & g_vars.input.key_left) != 0) {
-				const uint8_t *anim = level_update_player_anim1_num(19, 38);
-				level_update_object_anim(anim);
-				if ((g_res.level.scrolling_mask & 2) == 0 && g_vars.tilemap_noscroll_flag == 0) {
-					const int dx = (g_vars.objects_tbl[1].x_pos >> 4) - g_vars.tilemap.x;
-					if ((g_vars.objects_tbl[1].spr_num & 0x8000) == 0) {
-						if (dx > 2) {
-							level_adjust_hscroll_right();
-						}
-					} else {
-						if (dx < 17) {
-							level_adjust_hscroll_left();
-						}
+		/* original: 1020:5d49, look ahead with both directions or the second button */
+		const bool look = (g_vars.input.key_right & g_vars.input.key_left) != 0 || g_vars.input.key_look != 0;
+		if (g_vars.player_moving_counter >= 30 && !look) {
+			/* player stopped moving, show exhausted animation */
+			g_vars.player_moving_counter -= 3;
+			const uint8_t *anim = level_update_player_anim1_num(16, 32);
+			level_update_object_anim(anim);
+			g_vars.objects_tbl[1].data.p.current_anim_num = 0;
+			return;
+		}
+		if (look && g_vars.level_force_x_scroll_flag == 0) {
+			const uint8_t *anim = level_update_player_anim1_num(19, 38);
+			level_update_object_anim(anim);
+			if ((g_res.level.scrolling_mask & 2) == 0 && g_vars.tilemap_noscroll_flag == 0) {
+				const uint16_t dx = (g_vars.objects_tbl[1].x_pos >> 4) - g_vars.tilemap.x;
+				if ((g_vars.objects_tbl[1].spr_num & 0x8000) == 0) {
+					if (dx > 2) {
+						level_adjust_hscroll_right();
+					}
+				} else {
+					if (dx < 17) {
+						level_adjust_hscroll_left();
 					}
 				}
-				g_vars.objects_tbl[1].data.p.current_anim_num = 0;
-				return;
 			}
+			g_vars.objects_tbl[1].data.p.current_anim_num = 0;
+			return;
+		}
+		{
 			/* show idle animation */
 			static const uint16_t data[] = { 16, 96, 128, 176, 256, 512 };
 			const uint16_t timer = timer_get_counter() & 511;
@@ -2174,7 +2264,7 @@ static void level_update_player_anim_2_helper(uint8_t al) {
 	} else {
 		level_update_player_y_velocity(192);
 	}
-	if (g_vars.objects_tbl[1].x_velocity >= 48) {
+	if ((uint16_t)g_vars.objects_tbl[1].x_velocity >= 48) { /* original: 1020:5f73, unsigned compare */
 		level_update_player_x_velocity();
 	} else {
 		level_update_player_hdir_x_velocity(48);
@@ -2226,11 +2316,10 @@ static void level_update_player_anim_5(uint8_t al) {
 	}
 	g_vars.player_runup_counter = 0;
 	g_vars.player_action_counter = 4;
-	level_update_player_club_power();
 	const uint8_t *p = level_update_player_anim2_num(al, al * 2);
 	level_update_object_anim(p);
 	level_update_player_x_velocity();
-	level_update_player_club_power();
+	level_update_player_club_power(); /* original: 1020:5e96, called once */
 }
 
 static void level_update_player_anim_8(uint8_t al) {
@@ -2389,6 +2478,23 @@ static void level_update_player() {
 	}
 	g_vars.input.key_vdir = g_vars.input.key_up | g_vars.input.key_down;
 	g_vars.input.key_hdir = g_vars.input.key_left | g_vars.input.key_right;
+	/* original: 1020:5864, F1 loses a life (the restart counter is decremented right away) */
+	if (g_vars.restart_level_flag == 0 && g_sys.input.f1) {
+		level_player_die();
+		if (g_vars.restart_level_flag != 0) {
+			--g_vars.restart_level_flag;
+		}
+		return;
+	}
+	/* original: 1020:587c, F2 quits to the game over, waiting for the key release */
+	if (g_sys.input.f2) {
+		g_vars.player_death_flag = 1;
+		while (g_sys.input.f2 && !g_sys.input.quit) {
+			g_sys.process_events();
+			g_sys.sleep(10);
+		}
+		return;
+	}
 	if (g_vars.input.key_right != 0) {
 		if (g_vars.input.key_left == 0) {
 			if (g_vars.objects_tbl[1].data.p.hdir != 1) {
@@ -2449,7 +2555,7 @@ static void level_update_player() {
 					goto update_pos;
 				}
 			}
-			if (g_vars.input.key_down) {
+			if (!g_vars.input.key_down) { /* original: 1020:59b1, no key glides, DOWN dives and regains flaps */
 				if (g_vars.player_flying_counter != 0) {
 					--g_vars.player_flying_counter;
 				}
@@ -2569,6 +2675,26 @@ static void level_clear_item(struct object_t *obj) {
 	}
 }
 
+/* original: 1020:8618, player touched a boss projectile (sprites 458/459) */
+static void level_player_hit_by_boss_projectile() {
+	if (g_options.cheats & CHEATS_UNLIMITED_ENERGY) {
+		return;
+	}
+	if (g_vars.player_energy < 1) {
+		level_player_die();
+	} else {
+		play_sound(1);
+		g_vars.objects_tbl[1].hit_counter = 44;
+		g_vars.objects_tbl[1].data.p.special_anim_num = 0;
+		g_vars.objects_tbl[1].data.p.current_anim_num = 8;
+		--g_vars.player_energy;
+		const uint8_t energy = g_vars.player_energy;
+		g_vars.player_energy = 1;
+		level_add_object23_bones();
+		g_vars.player_energy = energy;
+	}
+}
+
 static void level_update_player_collision() {
 	struct object_t *obj_player = &g_vars.objects_tbl[1];
 	/* monsters */
@@ -2670,9 +2796,21 @@ static void level_update_player_collision() {
 		if (!level_objects_collide(obj, obj_player)) {
 			continue;
 		}
+		/* original: 1020:8404, these sprites are not collected */
+		const int spr_num = obj->spr_num & 0x1FFF;
+		if (spr_num == 0xE5 || spr_num == 0x12C || spr_num == 0x132 || spr_num == 0x134 || spr_num == 0x136) {
+			continue;
+		}
 		g_vars.current_bonus.spr_num = obj->spr_num;
-		const int num = (obj->spr_num & 0x1FFF) - 53;
+		const int num = spr_num - 53;
 		obj->spr_num = 0xFFFF;
+		if (spr_num == 458 || spr_num == 459) { /* original: 1020:8432, boss projectiles, tested before the -53 */
+			level_player_hit_by_boss_projectile();
+			continue;
+		}
+		if (num == 226 && g_vars.objects_tbl[1].y_pos <= 32) { /* original: 1020:844d */
+			continue;
+		}
 		if (num == 226) { /* end of level semaphore */
 			if (g_vars.level_num == 2) {
 				g_vars.level_num = 12;
@@ -2686,7 +2824,7 @@ static void level_update_player_collision() {
 			g_vars.level_completed_flag = 1;
 			return;
 		} else if (num == 258) {
-			g_vars.level_completed_flag = 0xFF; /* game completed */
+			g_vars.level_completed_flag = 0xFF; /* original: 1020:8859, exit through next_level_tbl */
 			return;
 		} else if (num == 228) { /* checkpoint */
 			g_vars.tilemap_start_x_pos = g_vars.objects_tbl[1].x_pos;
@@ -2703,7 +2841,7 @@ static void level_update_player_collision() {
 				item->spr_num -= 1;
 			}
 		} else if (num == 174) {
-			++g_vars.player_lifes;
+			level_player_add_life();
 			play_sound(4);
 			level_add_object75_score(&g_vars.objects_tbl[1], 227);
 			level_clear_item(obj);
@@ -2769,8 +2907,8 @@ static void level_update_player_collision() {
 				++g_vars.level_items_count_tbl[index];
 				++g_vars.level_items_total_count;
 				level_add_object75_score(obj, score_spr_lut[index] + 74);
-				if (obj->data.t.ref) {
-					++g_vars.level_complete_bonuses_count;
+				if (obj->data.t.ref) { /* original: 1020:85cc, counts the found bonuses */
+					++g_vars.level_current_bonuses_count;
 				}
 			}
 		} else if (num <= 74) {
@@ -2782,15 +2920,18 @@ static void level_update_player_collision() {
 			}
 		} else if (num <= 166) {
 			play_sound(8);
-			if (num == 145) { /* tap */
+			if (num == 145) { /* tap, original: 1020:885f, the flies scatter */
 				for (int i = 0; i < 20; ++i) {
-					g_vars.fly_tbl[i].x_pos = _undefined;
+					g_vars.fly_tbl[i].unk7 = 7;
 				}
 			}
 			const int index = num - 57;
 			++g_vars.level_items_count_tbl[index];
 			++g_vars.level_items_total_count;
 			level_add_object75_score(obj, score_spr_lut[index] + 74);
+			if (obj->data.t.ref) { /* original: 1020:85cc */
+				++g_vars.level_current_bonuses_count;
+			}
 		} else if (num == 167 || num == 168) {
 			play_sound(1);
 			g_vars.objects_tbl[1].hit_counter = 44;
@@ -2801,11 +2942,12 @@ static void level_update_player_collision() {
 			level_clear_item(obj);
 			level_add_object75_score(obj, 228);
 		} else if (num == 173) {
-			play_sound(4);
-			if (g_vars.player_energy < 3) {
-				++g_vars.player_energy;
-				level_clear_item(obj);
+			if (g_vars.player_energy >= 3) { /* original: 1020:84f6, ends the collision loop */
+				return;
 			}
+			++g_vars.player_energy;
+			play_sound(4);
+			level_clear_item(obj);
 		} else if (num == 169) {
 			play_sound(0);
 			for (int i = 0; i < MONSTERS_COUNT; ++i) {
@@ -2846,6 +2988,7 @@ static void level_update_player_collision() {
 				level_add_bonuses_4x();
 			}
 			level_clear_item(obj);
+			level_add_object75_score(obj, 231); /* original: 1020:870a */
 		} else if (num == 181) { /* light off */
 			if (g_vars.light.state != 1) {
 				play_sound(1);
@@ -2863,23 +3006,6 @@ static void level_update_player_collision() {
 				g_vars.light.state = 0;
 			}
 			level_clear_item(obj);
-		} else if (num == 458 || num == 459) { /* boss projectiles */
-			if (g_options.cheats & CHEATS_UNLIMITED_ENERGY) {
-				continue;
-			}
-			if (g_vars.player_energy < 1) {
-				level_player_die();
-			} else {
-				play_sound(1);
-				g_vars.objects_tbl[1].hit_counter = 44;
-				g_vars.objects_tbl[1].data.p.special_anim_num = 0;
-				g_vars.objects_tbl[1].data.p.current_anim_num = 8;
-				--g_vars.player_energy;
-				const uint8_t energy = g_vars.player_energy;
-				g_vars.player_energy = 1;
-				level_add_object23_bones();
-				g_vars.player_energy = energy;
-			}
 		}
 	}
 }
@@ -2935,7 +3061,7 @@ static void level_update_gates() {
 	uint16_t pos = level_get_player_tile_pos();
 	for (int i = 0; i < MAX_LEVEL_GATES; ++i) {
 		struct level_gate_t *gate = &g_res.level.gates_tbl[i];
-		if (gate->enter_pos == pos && g_vars.input.key_down) {
+		if (gate->enter_pos == pos) { /* original: 1020:531c, no key test (action counter is set by the down key) */
 			g_vars.objects_tbl[1].x_velocity = 0;
 			g_vars.objects_tbl[1].data.p.y_velocity = 0;
 			video_transition_close();
@@ -2968,7 +3094,7 @@ static void level_update_gates() {
 				/* exit to boss (tree) */
 				g_res.level.scrolling_mask &= 1;
 				g_vars.boss_level5.unk1 = 0;
-				g_vars.boss_level5.energy = 10;
+				g_vars.boss_level5.energy = 5; /* original: 1020:53aa */
 				g_vars.boss_level5.state = 0;
 				g_vars.boss_level5.spr103_pos = 0;
 				g_vars.boss_level5.spr106_pos = 1;
@@ -2995,8 +3121,8 @@ static void level_update_columns() {
 			continue;
 		}
 		if (pos != 0xFFFE) {
-			const int x = -(pos - player_pos);
-			if (x <= 8) {
+			/* original: 1020:540c, unsigned test, the player must be 0..8 tiles past the trigger */
+			if ((uint16_t)(player_pos - pos) <= 8) {
 				column->trigger_pos = 0xFFFE;
 				g_vars.shake_screen_counter = 7;
 			}
@@ -3033,19 +3159,47 @@ static void level_draw_front_tile(uint8_t tile_num, int x, int y) {
 	g_sys.render_add_sprite(RENDER_SPR_FG, num, x * 16 - g_vars.tilemap.scroll_dx, y * 16 - g_vars.tilemap.scroll_dy, 0);
 }
 
+/* original: 1020:3721. The front tiles are part of the background tiles; after the sprites are drawn,
+ * the original only redraws the front tiles around the objects that were drawn (spr_num bit 0x2000):
+ * 4 columns (object column -2..+1) and 3 rows up from the row above the object's feet (4 rows, starting
+ * one row lower, when the feet are not on a tile boundary). Other sprites (score popups, sparks, decors)
+ * therefore stay in front of the foreground unless they overlap such a box. */
 static void level_draw_front_tiles() {
 	if ((g_vars.tile_attr2_flags & 0x40) == 0) { /* no front tiles */
 		return;
 	}
-	uint16_t offset = (g_vars.tilemap.y << 8) | g_vars.tilemap.x;
-	for (int y = 0; y < (TILEMAP_SCREEN_H / 16) + 1; ++y) {
-		for (int x = 0; x < (TILEMAP_SCREEN_W / 16) + 1; ++x) {
-			const uint8_t tile_num = level_get_tile(offset + x);
-			if (g_res.level.tile_attributes2[tile_num] & 0x40) {
-				level_draw_front_tile(tile_num, x, y);
+	enum { MAX_COLS = 64, MAX_ROWS = 16 };
+	const int screen_cols = MIN(TILEMAP_SCREEN_W / 16, MAX_COLS);
+	const int screen_rows = MIN(TILEMAP_SCREEN_H / 16 + 1, MAX_ROWS);
+	uint8_t drawn[MAX_ROWS][MAX_COLS];
+	memset(drawn, 0, sizeof(drawn));
+	for (int i = 0; i < OBJECTS_COUNT; ++i) {
+		const struct object_t *obj = &g_vars.objects_tbl[i];
+		if (obj->spr_num == 0xFFFF || (obj->spr_num & 0x2000) == 0) {
+			continue;
+		}
+		const int col = (obj->x_pos >> 4) - g_vars.tilemap.x;
+		int row = (obj->y_pos >> 4) - 1 - g_vars.tilemap.y;
+		int rows = 3;
+		if ((obj->y_pos & 15) != 0) {
+			++row;
+			rows = 4;
+		}
+		for (; rows != 0; --rows, --row) {
+			if (row < 0 || row >= screen_rows) {
+				continue;
+			}
+			for (int x = col - 2; x <= col + 1; ++x) {
+				if (x < 0 || x >= screen_cols || drawn[row][x]) {
+					continue;
+				}
+				const uint8_t tile_num = level_get_tile(((g_vars.tilemap.y + row) << 8) + g_vars.tilemap.x + x);
+				if (g_res.level.tile_attributes2[tile_num] & 0x40) {
+					drawn[row][x] = 1;
+					level_draw_front_tile(tile_num, x, row);
+				}
 			}
 		}
-		offset += 256;
 	}
 }
 
@@ -3054,10 +3208,29 @@ static void level_clear_items_spr_num_tbl() {
 	g_vars.level_items_total_count = 0;
 }
 
+/* original: 1020:506c, also taken by the attract demo after the first death or the level end
+ * (the game over screen 1020:9b23 returns at once and the music is not changed during the demo) */
+static void level_game_over() {
+	input_check_ctrl_alt_e();
+	play_music(17);
+	if (!g_res.dos_demo) {
+		do_gameover_screen();
+	}
+	g_vars.objects_tbl[1].spr_num = 13;
+	g_vars.level_num = 0;
+	g_vars.score = 0;
+	g_vars.score_extra_life = 0;
+	level_clear_items_spr_num_tbl();
+}
+
 static bool level_update_objects_anim() {
 	if (g_vars.level_completed_flag == 1) {
 		if (g_vars.level_num < 10) {
 			level_completed_bonuses_animation();
+		}
+		if (game_demo_playback()) { /* original: 1020:4f54 */
+			level_game_over();
+			return false;
 		}
 		++g_vars.level_num;
 		level_reset();
@@ -3070,17 +3243,21 @@ static bool level_update_objects_anim() {
 			while (next_level_tbl[num] != g_vars.level_num) {
 				++num;
 			}
+			/* original: 1020:4f5e, back to the parent level, then always continue with the next one */
 			g_vars.level_num = num;
 			if (num < 10) {
 				level_completed_bonuses_animation();
-			} else {
-				++g_vars.level_num;
 			}
+			++g_vars.level_num;
 		}
 		level_reset();
 		return false;
 	} else if (g_vars.restart_level_flag == 1) {
 		level_player_death_animation();
+		if (game_demo_playback()) { /* original: 1020:4f6f */
+			level_game_over();
+			return false;
+		}
 		if (g_vars.player_death_flag == 0) {
 			uint16_t spr_num_tbl[MAX_LEVEL_ITEMS];
 			for (int i = 0; i < MAX_LEVEL_ITEMS; ++i) {
@@ -3117,16 +3294,7 @@ static bool level_update_objects_anim() {
 	} else {
 		return true;
 	}
-	input_check_ctrl_alt_e();
-	play_music(17);
-	if (!g_res.dos_demo) {
-		do_gameover_screen();
-	}
-	g_vars.objects_tbl[1].spr_num = 13;
-	g_vars.level_num = 0;
-	g_vars.score = 0;
-	g_vars.score_extra_life = 0;
-	level_clear_items_spr_num_tbl();
+	level_game_over();
 	return false;
 }
 
@@ -3159,11 +3327,13 @@ static void level_draw_panel() {
 	}
 	if (g_vars.player_energy != g_vars.panel.energy || _redraw_panel) {
 		g_vars.panel.energy = g_vars.player_energy;
-		for (int i = 0; i < g_vars.player_energy; ++i) {
+		/* original: 1020:4663, a full icon per energy point, an empty icon for the remaining slots */
+		int i = 0;
+		for (; i < g_vars.player_energy; ++i) {
 			video_draw_panel_number(0x1D01 + i * 16 / 8, 10);
 		}
-		if (g_vars.player_energy > 3) {
-			video_draw_panel_number(0x1D01 + 3 * 16 / 8, 11);
+		for (; i < 3; ++i) {
+			video_draw_panel_number(0x1D01 + i * 16 / 8, 11);
 		}
 	}
 	uint8_t mask;
@@ -3188,10 +3358,15 @@ static void level_draw_panel() {
 }
 
 static void level_update_panel() {
+	if (g_vars.restart_level_flag != 0) { /* original: 1020:45b1 */
+		return;
+	}
 	const int count = (g_vars.score / 25000) - g_vars.score_extra_life;
 	if (count != 0) {
 		g_vars.score_extra_life += count;
-		g_vars.player_lifes += count;
+		for (int i = 0; i < count; ++i) {
+			level_player_add_life();
+		}
 		level_add_object75_score(&g_vars.objects_tbl[1], 227);
 	}
 	level_draw_panel();
@@ -3229,10 +3404,24 @@ static void level_update_light_palette() {
 	}
 }
 
+/* original: 1020:1c65, a game frame is 3 ticks of the 1193182/16384 Hz PIT timer (41.194 ms, 24.27 fps) */
+#define LEVEL_FRAME_US ((uint32_t)(3ULL * 16384 * 1000000 / 1193182))
+
 static void level_wait() {
 	update_input();
-	const int diff = (g_vars.timestamp + (1000 / 30)) - g_sys.get_timestamp();
-	g_sys.sleep(MAX(diff, 10));
+	/* fixed step with an accumulator (no drift); resynchronise after a host stall instead of catching up */
+	static uint64_t next_us = 0;
+	const uint64_t now_us = (uint64_t)g_sys.get_timestamp() * 1000;
+	if (next_us == 0 || now_us > next_us + 4 * LEVEL_FRAME_US || next_us > now_us + 2 * LEVEL_FRAME_US) {
+		next_us = now_us;
+	}
+	next_us += LEVEL_FRAME_US;
+	if (next_us > now_us) {
+		const int ms = (int)((next_us - now_us) / 1000);
+		if (ms > 0) {
+			g_sys.sleep(ms);
+		}
+	}
 	g_vars.timestamp = g_sys.get_timestamp();
 }
 
@@ -3259,6 +3448,9 @@ static void level_draw_objects() {
 		if (obj->spr_num == 0xFFFF) {
 			continue;
 		}
+		/* original: 1020:2732, the 'drawn this frame' flag is cleared for every object and set again
+		 * only if the sprite is drawn (the monsters leaving the screen rely on it to be removed) */
+		obj->spr_num &= ~0x2000;
 		if (obj->hit_counter != 0) {
 			--obj->hit_counter;
 		}
@@ -3321,44 +3513,46 @@ static void level_draw_flies() {
 		if (p->x_pos == _undefined) {
 			continue;
 		}
+		/* original: 1020:54ca, the direction is only recomputed when the unk6 countdown expires */
 		--p->unk6;
 		if (p->unk6 & 0x80) {
 			p->unk6 = (random_get_number2() & 7) + 3;
+			int x_vel = random_get_number() & 15;
+			if (g_vars.objects_tbl[1].x_pos < (((int16_t)p->x_pos) >> 3)) {
+				x_vel = -x_vel;
+			}
+			if (p->unk7 & 7) {
+				x_vel = -x_vel;
+			}
+			int y_vel = random_get_number() & 15;
+			if (g_vars.objects_tbl[1].y_pos < (((int16_t)p->y_pos) >> 3) + 32) { /* original: 1020:5502 */
+				y_vel = -y_vel;
+			}
+			if (p->unk7 & 7) {
+				y_vel = -y_vel;
+			}
+			p->x_delta = random_get_number2() & 31;
+			if (x_vel < 0) {
+				p->x_delta = -p->x_delta;
+			}
+			if (x_vel == 0) {
+				p->y_delta = 2;
+			} else {
+				p->y_delta = MIN((abs(y_vel) << 3) / abs(x_vel), 32);
+			}
+			if (y_vel < 0) {
+				p->y_delta = -p->y_delta;
+			}
+			if ((g_vars.level_draw_counter & 15) == 0 && (p->unk7 & 7) != 0) { /* original: 1020:5562 */
+				--p->unk7;
+			}
 		}
-		int x_vel = random_get_number() & 15;
-		if (g_vars.objects_tbl[1].x_pos < (p->x_pos >> 3)) {
-			x_vel = -x_vel;
+		/* original: 1020:5577, x is not changed on signed overflow */
+		const int x = (int16_t)p->x_pos + p->x_delta;
+		if (x >= -32768 && x <= 32767) {
+			p->x_pos = x;
 		}
-		if (p->unk7 & 7) {
-			x_vel = -x_vel;
-		}
-		int y_vel = random_get_number() & 15;
-		if (g_vars.objects_tbl[1].y_pos < (p->y_pos >> 3)) {
-			y_vel = -y_vel;
-		}
-		if (p->unk7 & 7) {
-			y_vel = -y_vel;
-		}
-		p->x_delta = random_get_number2() & 31;
-		if (x_vel < 0) {
-			p->x_delta = -p->x_delta;
-		}
-		if (x_vel == 0) {
-			p->y_delta = 2;
-		} else {
-			p->y_delta = MIN((abs(y_vel) << 3) / abs(x_vel), 32);
-		}
-		if (y_vel < 0) {
-			p->y_delta = -p->y_delta;
-		}
-		if (p->unk7 & 7) {
-			--p->unk7;
-		}
-		p->x_pos += p->x_delta;
 		p->y_pos += p->y_delta;
-		if (p->unk6) {
-		} else {
-		}
 		const int x_pos = (p->x_pos >> 3) - ((g_vars.tilemap.x << 4) + g_vars.tilemap.scroll_dx);
 		if (x_pos < 0 || x_pos >= TILEMAP_SCREEN_W) {
 			continue;
@@ -3435,7 +3629,7 @@ static void level_shake_screen() {
 		g_vars.shake_screen_voffset = 0;
 	} else {
 		if (g_vars.objects_tbl[1].data.p.current_anim_num != 5 && g_vars.objects_tbl[1].data.p.current_anim_num != 32) {
-			g_vars.objects_tbl[1].y_pos -= 12;
+			g_vars.objects_tbl[1].y_pos -= 3; /* original: 1020:4c50 */
 		}
 		++g_vars.shake_screen_counter;
 		g_vars.shake_screen_voffset = g_vars.shake_screen_counter;
@@ -3485,21 +3679,21 @@ static void level_completed_bonuses_animation_draw_score() {
 		return;
 	}
 	video_draw_string2(0x410, "LEVEL COMPLETED");
+	/* original: 1020:5149, 8-bit multiply of the found count, the last 3 digits are printed
+	 * left-aligned with one leading '0' skipped, followed by '%' */
 	int percentage = 100;
-	const int total = g_vars.level_complete_secrets_count + g_vars.level_complete_bonuses_count;
+	const int total = (uint16_t)(g_vars.level_complete_secrets_count + g_vars.level_complete_bonuses_count);
 	if (total != 0) {
-		const int current = g_vars.level_current_secrets_count + g_vars.level_current_bonuses_count;
+		const int current = (g_vars.level_current_secrets_count + g_vars.level_current_bonuses_count) & 0xFF;
 		percentage = (current * 100) / total;
 	}
-	for (int i = 0; i < 3; ++i) {
-		const int digit = percentage % 10;
-		percentage /= 10;
-		video_draw_number(0x430 + (2 - i) * 16 / 8, digit);
-		if (percentage == 0) {
-			break;
-		}
+	const int digits[3] = { (percentage / 100) % 10, (percentage / 10) % 10, percentage % 10 };
+	int offset = 0x430;
+	for (int i = (digits[0] == 0) ? 1 : 0; i < 3; ++i) {
+		video_draw_number(offset, digits[i]);
+		offset += 16 / 8;
 	}
-	video_draw_character_spr(0x436, 0x1A);
+	video_draw_character_spr(offset, 0x1A);
 }
 
 static void level_completed_bonuses_animation_fixup_object4_spr_num() {
@@ -3521,7 +3715,12 @@ static int level_completed_bonuses_animation_helper() {
 		level_completed_bonuses_animation_fixup_object4_spr_num();
 		level_draw_objects();
 		level_completed_bonuses_animation_draw_score();
-		level_sync();
+		/* original: 1020:4e3a, page flip and a single vsync (70 Hz) instead of the game frame */
+		g_sys.copy_bitmap(g_res.vga, GAME_SCREEN_W, GAME_SCREEN_H);
+		g_sys.update_screen();
+		g_sys.render_clear_sprites();
+		update_input();
+		g_sys.sleep(1000 / 70);
 		for (int i = 0; i < 20; ++i) {
 			struct object_t *obj = &g_vars.objects_tbl[55 + i];
 			if (obj->spr_num == 0xFFFF) {
@@ -3561,6 +3760,7 @@ static void level_completed_bonuses_animation() {
 	g_vars.objects_tbl[1].x_velocity = 0;
 	level_completed_bonuses_animation_draw_score();
 	g_vars.player_flying_flag = false;
+	g_vars.objects_tbl[0].spr_num = 0xFFFF; /* original: 1020:4d2b, hide the club */
 	g_vars.objects_tbl[1].data.p.anim = object_anim_tbl[1];
 	while (1) {
 		level_update_object_anim(g_vars.objects_tbl[1].data.p.anim);
@@ -3767,8 +3967,9 @@ void do_demo_animation() {
 	}
 	for (int i = 0; i < 3; ++i) {
 		struct object_t *obj = &g_vars.objects_tbl[2 + i];
-		obj->x_pos = g_vars.objects_tbl[1].x_pos + i * 30;
-		obj->y_pos = g_vars.objects_tbl[1].y_pos - i * 3;
+		/* original: 1020:8f2d */
+		obj->x_pos = g_vars.objects_tbl[1].x_pos + (i + 1) * 30;
+		obj->y_pos = g_vars.objects_tbl[1].y_pos - (i + 1) * 3;
 	}
 	do {
 		level_update_object_anim(g_vars.objects_tbl[1].data.p.anim);
@@ -3855,7 +4056,7 @@ void do_gameover_animation() {
 		obj->x_pos = x_pos;
 		obj->y_pos = 224 - GAMEOVER_Y_OFFSET;
 		obj->data.m.y_velocity = random_get_number() & 7;
-		if (obj->data.m.y_velocity == 0) {
+		if (i < 4 && obj->data.m.y_velocity == 0) { /* original: 1020:9b23, only the first 4 letters */
 			obj->data.m.y_velocity = 1;
 		}
 		x_pos += 24;
@@ -3881,8 +4082,11 @@ void do_gameover_animation() {
 	g_vars.objects_tbl[32].data.m.anim = gameover_anim3_data;
 	g_vars.objects_tbl[33].x_friction = 170;
 	g_vars.objects_tbl[33].data.m.anim = gameover_anim3_data;
-	int timer_counter = 0;
+	/* original: 1020:9b23, leaves after 0x275 ticks of 18.2 Hz (34.5 seconds) */
+	const uint32_t start_timestamp = g_sys.get_timestamp();
+	uint32_t timer_counter = 0;
 	do {
+		timer_counter = (g_sys.get_timestamp() - start_timestamp) * 1193182ULL / 65536 / 1000;
 		do_gameover_animation_helper();
 		level_draw_objects();
 		level_update_panel();
@@ -3892,8 +4096,17 @@ void do_gameover_animation() {
 		if (g_sys.input.quit) {
 			return;
 		}
-	} while (timer_counter < 630 && !g_sys.input.space);
+	} while (timer_counter <= 0x275 && !g_sys.input.space);
 	video_set_sprite_pos_flags(0);
+}
+
+/* after a full screen picture shown during the level (Ctrl+Alt+W credits) */
+void level_redraw_screen() {
+	video_clear();
+	set_level_palette();
+	g_vars.tilemap.redraw_flag2 = 1;
+	g_vars.tilemap.prev_x = _undefined;
+	g_vars.tilemap.prev_y = _undefined;
 }
 
 void do_level() {

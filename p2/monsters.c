@@ -72,8 +72,9 @@ static struct orb_t *find_orb() {
 }
 
 static void monster_add_orb(struct level_monster_t *m, int index, int step) {
-	step >>= 2;
-	uint8_t radius = step;
+	/* original: 1020:7fd9 - only the low byte of the step is used, shifted as a signed byte */
+	const int8_t s = ((int8_t)(uint8_t)step) >> 2;
+	uint8_t radius = s;
 	for (int i = 0; i < 3; ++i) {
 		struct orb_t *r = find_orb();
 		if (r) {
@@ -81,14 +82,16 @@ static void monster_add_orb(struct level_monster_t *m, int index, int step) {
 			r->y_pos = m->y_pos - 24;
 			r->radius = radius;
 			r->index_tbl = index;
-			radius += step;
+			radius += s;
 		}
 	}
 }
 
 static void monster_rotate_pos(struct object_t *obj, struct level_monster_t *m) {
-	obj->x_pos = m->x_pos + ((m->type4.radius * (((int8_t)cos_tbl[m->type4.angle]) >> 2)) >> 4);
-	obj->y_pos = m->y_pos + ((m->type4.radius * (((int8_t)sin_tbl[m->type4.angle]) >> 2)) >> 4);
+	/* original: 1020:7b53 - signed multiply (imul) by the radius */
+	const int8_t radius = (int8_t)m->type4.radius;
+	obj->x_pos = m->x_pos + ((radius * (((int8_t)cos_tbl[m->type4.angle]) >> 2)) >> 4);
+	obj->y_pos = m->y_pos + ((radius * (((int8_t)sin_tbl[m->type4.angle]) >> 2)) >> 4);
 	monster_add_orb(m, m->type4.angle, m->type4.radius);
 }
 
@@ -113,7 +116,7 @@ static void monster_func1_type0(struct object_t *obj) {
 		if (obj->y_pos - g_vars.objects_tbl[1].y_pos >= TILEMAP_SCREEN_H) {
 			monster_reset(obj, m);
 		} else {
-			m->flags = 8;
+			m->flags |= 8; /* original: 1020:7cab */
 			obj->data.m.state = 1;
 		}
 	} else if (state == 1) {
@@ -138,7 +141,8 @@ static void monster_func1_type2(struct object_t *obj) {
 		if (state == 0) {
 			obj->data.m.y_velocity = m->type2.unkE << 4;
 			const int dy = obj->y_pos - m->y_pos;
-			if (m->type2.y_range >= dy) {
+			/* original: 1020:7c59 - signed 8-bit compare with the low byte of dy */
+			if ((int8_t)m->type2.y_range >= (int8_t)dy) {
 				return;
 			}
 			obj->data.m.state = 1;
@@ -196,8 +200,8 @@ static void monster_func1_type3(struct object_t *obj) {
 }
 
 static void monster_func1_type4(struct object_t *obj) {
-	monster_func1_helper(obj, obj->x_pos, obj->y_pos);
 	struct level_monster_t *m = obj->data.m.ref;
+	monster_func1_helper(obj, m->x_pos, m->y_pos); /* original: 1020:7adf - distance from the rotation anchor */
 	const uint8_t state = obj->data.m.state;
 	if (state == 0) {
 		if (monster_next_tick(m)) {
@@ -254,65 +258,87 @@ static void monster_func1_type5(struct object_t *obj) {
 		obj->data.m.x_velocity = x;
 	} else if (state == 10) {
 		if (abs(obj->y_pos - g_vars.objects_tbl[1].y_pos) <= 8) {
+			/* original: 1020:7abb - level off */
+			monster_change_next_anim(obj);
 			obj->data.m.state = 11;
-			obj->data.m.y_velocity = 10;
+			obj->data.m.y_velocity = 0;
 		}
 	} else if (state == 0xFF) {
 		monster_update_y_velocity(obj, m);
 	}
 }
 
+/* type 6 runtime data, kept in bytes +E..+14 of the level record in the original */
+static struct monster_type6_t {
+	int8_t x_vel, y_vel; /* 1/8 pixel per frame */
+	int8_t timer;
+	uint16_t x_pos, y_pos; /* 1/8 pixel */
+} type6_state[MAX_LEVEL_MONSTERS];
+
+static void monster_type6_face_player(struct object_t *obj) {
+	obj->data.m.x_velocity = (obj->x_pos <= g_vars.objects_tbl[1].x_pos) ? 1 : -1;
+}
+
+/* original: 1020:78ec - insect: random darts around the player, flees when attacked */
 static void monster_func1_type6(struct object_t *obj) {
-	static const uint8_t data[] = {
-		0x40, 0x28, 0x50, 0x26, 0x10, 0x30, 0x20, 0x36, 0x10, 0x3C,
-		0x08, 0x32, 0xF8, 0x32, 0xF0, 0x30, 0xE0, 0x28, 0xF0, 0xFF
-	};
 	monster_func1_helper(obj, obj->x_pos, obj->y_pos);
 	struct level_monster_t *m = obj->data.m.ref;
-	const int x_vel = (obj->x_pos <= g_vars.objects_tbl[1].x_pos) ? 1 : -1;
-	obj->data.m.x_velocity = x_vel;
+	const int index = m - g_res.level.monsters_tbl;
+	assert(index >= 0 && index < MAX_LEVEL_MONSTERS);
+	struct monster_type6_t *t = &type6_state[index];
 	const uint8_t state = obj->data.m.state;
 	if (state == 0) {
-		const int dx = abs(g_vars.objects_tbl[1].x_pos - obj->x_pos) >> 4;
+		monster_type6_face_player(obj);
+		const uint8_t dx = abs(g_vars.objects_tbl[1].x_pos - obj->x_pos) >> 4;
 		if (m->type6.x_range < dx) {
 			return;
 		}
 		obj->data.m.state = 1;
-		m->type6.pos = data;
+		t->timer = 24;
+		t->x_vel = 0;
+		t->y_vel = 0;
+		t->x_pos = obj->x_pos << 3;
+		t->y_pos = obj->y_pos << 3;
 	} else if (state == 1) {
-		const uint8_t *p = m->type6.pos;
-		bool flag = false;
-		int d = 3;
-		int x = g_vars.objects_tbl[1].x_pos + (int8_t)p[0] - obj->x_pos;
-		if (x <= 0) {
-			x = -x;
-			d = -d;
-		}
-		if (x >= 3) {
-			obj->x_pos += d;
-			flag = true;
-		}
-		int y = (int8_t)p[1];
-		if (g_vars.player_anim_0x40_flag != 0) {
-			y += 5;
-		}
-		y = g_vars.objects_tbl[1].y_pos - y - obj->y_pos;
-		d = 3;
-		if (y <= 0) {
-			y = -y;
-			d = -d;
-		}
-		if (y >= 3) {
-			obj->y_pos += d;
-			flag = true;
-		}
-		if (flag) {
-			if (p[2] == 0xFF) {
-				m->type6.pos = data;
+		monster_type6_face_player(obj);
+		const int16_t dx = g_vars.objects_tbl[1].x_pos - obj->x_pos;
+		const uint16_t ady = abs((int16_t)(g_vars.objects_tbl[1].y_pos - obj->y_pos));
+		const uint16_t adx = abs(dx);
+		const uint32_t dist2 = (uint32_t)adx * adx + (uint32_t)ady * ady;
+		if (dist2 < 10000 && g_vars.player_anim_0x40_flag != 0) {
+			/* player is attacking nearby: flee */
+			int8_t speed = (dist2 < 3600) ? 0x68 : 0x40;
+			if (ady < 48) {
+				t->x_vel = (dx > 0) ? -speed : speed;
 			} else {
-				m->type6.pos = p + 2;
+				t->y_vel = -64;
 			}
+		} else if (--t->timer < 0) {
+			/* pick a new random direction */
+			t->timer = (random_get_number2() & 15) + 3;
+			int8_t tx = random_get_number() & 15;
+			if (g_vars.objects_tbl[1].x_pos < obj->x_pos) {
+				tx = -tx;
+			}
+			int8_t ty = random_get_number() & 15;
+			if (g_vars.objects_tbl[1].y_pos < obj->y_pos + 50) {
+				ty = -ty;
+			}
+			int8_t vx = random_get_number2() & 31;
+			t->x_vel = (tx < 0) ? -vx : vx;
+			uint8_t vy = 2;
+			if (tx != 0) {
+				vy = (abs(ty) * 8) / abs(tx);
+				if (vy > 32) {
+					vy = 32;
+				}
+			}
+			t->y_vel = (ty < 0) ? -(int8_t)vy : (int8_t)vy;
 		}
+		t->x_pos += t->x_vel;
+		t->y_pos += t->y_vel;
+		obj->x_pos = ((int16_t)t->x_pos) >> 3;
+		obj->y_pos = ((int16_t)t->y_pos) >> 3;
 	} else if (state == 0xFF) {
 		monster_update_y_velocity(obj, m);
 	}
@@ -477,13 +503,7 @@ static void monster_func1_type10(struct object_t *obj) {
 		}
 		monster_reset(obj, m);
 	} else if (state == 0xFF) {
-		if ((m->flags & 1) != 0 && ((obj->data.m.flags & 0x20) != 0 || g_vars.objects_tbl[1].y_pos >= obj->y_pos)) {
-			if (obj->data.m.y_velocity < 240) {
-				obj->data.m.y_velocity += 15;
-			}
-		} else {
-			monster_reset(obj, m);
-		}
+		monster_update_y_velocity(obj, m); /* original: 1020:7712 - tests spr_num 0x2000 */
 	}
 }
 
@@ -508,13 +528,7 @@ static void monster_func1_type11(struct object_t *obj) {
 			obj->data.m.y_velocity += 8;
 		}
 	} else if (state == 0xFF) {
-		if ((obj->data.m.flags & 0x20) != 0 || g_vars.objects_tbl[1].y_pos >= obj->y_pos) {
-			if (obj->data.m.y_velocity < 240) {
-				obj->data.m.y_velocity += 15;
-			}
-		} else {
-			monster_reset(obj, m);
-		}
+		monster_update_y_velocity(obj, m); /* original: 1020:765d -> 7712, tests flags bit 0 and spr_num 0x2000 */
 	}
 }
 
@@ -529,7 +543,7 @@ static void monster_func1_type12(struct object_t *obj) {
 		obj->data.m.x_velocity = x_vel << 4;
 		obj->data.m.state = 1;
 	} else if (state == 1) {
-		if (obj->data.m.flags & 0x20) {
+		if (obj->spr_num & 0x2000) { /* original: 1020:75ec - on screen this frame */
 			m->current_tick = 0;
 		} else {
 			++m->current_tick;
@@ -620,11 +634,12 @@ static bool monster_init_object(struct level_monster_t *m) {
 
 static bool monster_is_visible(int x_pos, int y_pos) {
 	const int dx = (x_pos >> 4) - g_vars.tilemap.x;
-	if (dx < -2 || dx > (TILEMAP_SCREEN_W + 2)) {
+	/* original: 1020:8022 - limits are in tiles (22, 13 at 320x200) */
+	if (dx < -2 || dx > (TILEMAP_SCREEN_W / 16) + 2) {
 		return false;
 	}
 	const int dy = (y_pos >> 4) - g_vars.tilemap.y;
-	if (dy < -2 || dy > (TILEMAP_SCREEN_H + 2)) {
+	if (dy < -2 || dy > (TILEMAP_SCREEN_H / 16) + 2) {
 		return false;
 	}
 	return true;
@@ -770,7 +785,8 @@ static bool monster_func2_type10(struct level_monster_t *m) {
 	static const int16_t dist_tbl[] = { 120, 100, -90, 110, -120, 40, 80, 60 };
 	obj->x_pos = g_vars.objects_tbl[1].x_pos + dist_tbl[g_vars.monster.type10_dist & 7];
 	++g_vars.monster.type10_dist;
-	obj->data.m.x_velocity = 0;
+	/* original: 1020:7e0c - -1 faces left without moving */
+	obj->data.m.x_velocity = (g_vars.objects_tbl[1].x_pos < obj->x_pos) ? -1 : 0;
 	uint8_t bh = (g_vars.objects_tbl[1].y_pos >> 4) + 4;
 	uint8_t bl = (obj->x_pos >> 4);
 	uint16_t pos = (bh << 8) | bl;
@@ -820,7 +836,7 @@ static bool monster_func2_type12(struct level_monster_t *m) {
 	if (dx >= TILEMAP_SCREEN_W * 2) {
 		return false;
 	}
-	if (dx <= TILEMAP_SCREEN_W) {
+	if (dx < TILEMAP_SCREEN_W) { /* original: 1020:7d34 */
 		const int dy = g_vars.objects_tbl[1].y_pos - m->y_pos;
 		if (dy >= 360 || dy <= 180) {
 			return false;
