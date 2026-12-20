@@ -1,0 +1,131 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const LM = require('../levelmodel.js');
+
+const MA = 0; // monsterAttr
+const ITEMS = MA + 0x800 + 4 + 400 + 256;
+const PLATS = ITEMS + 70 * 7;
+const SIZE = PLATS + 16 * 15 + 16;
+
+function rec(type, x, y, spr, opts = {}) {
+  const t = LM.MONSTER_TYPES.find(e => e.type === type);
+  const b = new Uint8Array(t.len);
+  b[0] = t.len; b[1] = type | (opts.expert ? 0x80 : 0);
+  b[2] = spr & 255; b[3] = spr >> 8;
+  b[4] = opts.flags || 0; b[5] = opts.energy || 3; b[6] = opts.delay || 0; b[7] = opts.tick || 0; b[8] = opts.score || 0;
+  b[9] = x & 255; b[10] = x >> 8; b[11] = y & 255; b[12] = y >> 8;
+  for (let i = 13; i < t.len; ++i) b[i] = (opts.fill || 0x21) + i;
+  return b;
+}
+
+function build(recs, itemsOff = 0, monstersOff = 400) {
+  const raw = new Uint8Array(SIZE).fill(0xFF);
+  let p = MA;
+  for (const r of recs) { raw.set(r, p); p += r.length; }
+  raw[p] = 0xFF;
+  raw[MA + 0x800] = itemsOff & 255; raw[MA + 0x801] = itemsOff >> 8;
+  raw[MA + 0x802] = monstersOff & 255; raw[MA + 0x803] = monstersOff >> 8;
+  return raw;
+}
+
+test('roundtrip', () => {
+  const raw = build([rec(1, 100, 200, 405), rec(9, 300, 50, 410, { expert: true }), rec(6, 7, 8, 420)]);
+  const before = raw.slice();
+  const o = LM.parseObjects(raw, MA);
+  assert.equal(o.monsters.length, 3);
+  assert.equal(o.monsters[1].type, 9);
+  assert.equal(o.monsters[1].expert, true);
+  assert.equal(o.monsters[1].params.length, 6);
+  assert.equal(o.bytesUsed, 13 + 19 + 21);
+  assert.deepEqual(LM.writeMonsters(raw, MA, o.monsters, o.itemsOff, o.monstersOff), { ok: true });
+  assert.deepEqual(raw, before);
+});
+
+test('type change grows', () => {
+  const raw = build([rec(1, 100, 200, 405), rec(2, 300, 50, 410)]);
+  const second = raw.slice(13, 28);
+  const o = LM.parseObjects(raw, MA);
+  const m0 = LM.changeType(o.monsters[0], 9);
+  assert.equal(m0.x, 100);
+  assert.equal(m0.params.length, 6);
+  assert.deepEqual([...m0.params], [0, 0, 0, 0, 0, 0]);
+  o.monsters[0] = m0;
+  assert.equal(LM.writeMonsters(raw, MA, o.monsters, o.itemsOff, o.monstersOff).ok, true);
+  assert.equal(raw[0], 19);
+  assert.deepEqual(raw.slice(19, 34), second);
+  assert.equal(raw[34], 0xFF);
+});
+
+test('overflow refused', () => {
+  const raw = build([rec(1, 1, 2, 405)]);
+  const before = raw.slice();
+  const o = LM.parseObjects(raw, MA);
+  const many = [];
+  for (let i = 0; i < Math.floor(0x800 / 13) + 1; ++i) many.push({ ...o.monsters[0] });
+  const r = LM.writeMonsters(raw, MA, many, o.itemsOff, o.monstersOff);
+  assert.equal(r.ok, false);
+  assert.ok(r.error);
+  assert.deepEqual(raw, before);
+});
+
+test('count limit refused', () => {
+  const raw = build([rec(1, 1, 2, 405)]);
+  const o = LM.parseObjects(raw, MA);
+  const many = [];
+  for (let i = 0; i < 151; ++i) many.push({ ...o.monsters[0] });
+  assert.equal(LM.writeMonsters(raw, MA, many, o.itemsOff, o.monstersOff).ok, false);
+});
+
+test('sprite mapping', () => {
+  const raw = build([rec(1, 1, 2, 405)], 0, 400);
+  const o = LM.parseObjects(raw, MA);
+  assert.equal(o.monsters[0].spr, 317);
+  o.monsters[0].spr = 317;
+  LM.writeMonsters(raw, MA, o.monsters, o.itemsOff, o.monstersOff);
+  assert.equal(raw[2] | raw[3] << 8, 405);
+});
+
+test('items and platforms', () => {
+  const raw = build([rec(1, 1, 2, 405)], 100, 400);
+  raw.set([0x10, 0x00, 0x20, 0x00, 110, 0, 5], ITEMS + 7 * 3);
+  const rest = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  raw.set([0x30, 0x00, 0x40, 0x00, 120, 0, ...rest], PLATS + 15 * 2);
+  const o = LM.parseObjects(raw, MA);
+  assert.equal(o.itemsBase, ITEMS);
+  assert.equal(o.platformsBase, PLATS);
+  assert.deepEqual(o.items, [{ slot: 3, x: 16, y: 32, spr: 63, ydelta: 5 }]);
+  assert.equal(o.platforms.length, 1);
+  assert.equal(o.platforms[0].slot, 2);
+  assert.equal(o.platforms[0].spr, 73);
+  assert.deepEqual([...o.platforms[0].rest], rest);
+  const before = raw.slice();
+  LM.writeItem(raw, o.itemsBase, o.items[0], o.itemsOff);
+  LM.writePlatform(raw, o.platformsBase, o.platforms[0], o.itemsOff);
+  assert.deepEqual(raw, before);
+});
+
+test('free slot', () => {
+  const raw = build([rec(1, 1, 2, 405)], 100, 400);
+  raw.set([1, 0, 2, 0, 110, 0, 5], ITEMS);
+  LM.writeItem(raw, ITEMS, { slot: 0, x: 0, y: 0, spr: null, ydelta: 0 }, 100);
+  assert.equal(raw[ITEMS + 4], 0xFF);
+  assert.equal(raw[ITEMS + 5], 0xFF);
+  LM.writePlatform(raw, PLATS, { slot: 1, x: 0, y: 0, spr: null, rest: new Uint8Array(9) }, 100);
+  assert.equal(raw[PLATS + 15 + 4], 0xFF);
+  assert.equal(raw[PLATS + 15 + 5], 0xFF);
+});
+
+test('anim table', () => {
+  const bytes = Uint8Array.from([0x01, 0x7D, 0x02, 0x00, 0x06, 0x00, 0x07, 0x00, 0xFE, 0xFF, 0x00, 0x7D, 0x11, 0x00, 0xFE, 0xFF, 0x01, 0x7D, 0x03, 0x00]);
+  const m = LM.parseAnimTable(bytes);
+  assert.deepEqual(m.get(2), [318, 319, 329]);
+  assert.deepEqual(m.get(3), []);
+});
+
+test('type table sanity', () => {
+  assert.equal(LM.MONSTER_TYPES.length, 13);
+  assert.deepEqual(LM.MONSTER_TYPES.filter(t => t.zone).map(t => t.type), [0, 10]);
+  assert.deepEqual(LM.MONSTER_LIMITS, { count: 150, bytes: 0x800 });
+  for (const t of LM.MONSTER_TYPES) for (const f of t.fields) assert.ok(f.off >= 13 && f.off < t.len, `type ${t.type} ${f.key}`);
+});
