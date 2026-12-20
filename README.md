@@ -4,7 +4,7 @@
 
 A faithful, reverse-engineered port of **Prehistorik 2** (Titus, 1993) for **macOS** and the **browser** (WebAssembly), with an optional **HD renderer**, level select and settings, built on the [blues](https://github.com/cyxx/blues) engine reimplementation.
 
-![version](https://img.shields.io/badge/version-0.4.0-blue)
+![version](https://img.shields.io/badge/version-0.4.1-blue)
 ![license](https://img.shields.io/badge/license-see%20LICENSE-lightgrey)
 ![C](https://img.shields.io/badge/C-99-00599C?logo=c&logoColor=white)
 ![SDL2](https://img.shields.io/badge/SDL-2-1d4f91)
@@ -127,7 +127,7 @@ Each entry keeps its original 1× image; the renderer uses it only when the pixe
 - items, monsters, platforms, gates (with their destination) and the start position, drawn over the map; the cell, tile and its attributes under the cursor;
 - tools: pan (`V`), paint (`B`, right click picks), pick (`I`), move objects (`M`: drag an item, monster or platform, Shift snaps to the 16-pixel grid, arrows move the selected one by 1 pixel, Shift+arrows by 16), start position (`S`), undo / redo (`Cmd/Ctrl+Z`), PNG of the whole level;
 - **panels**: an icon toolbar (undo / redo, save, library…), on the left an object list with tabs (monsters, items, platforms, gates), on the right the property panel of the selected object;
-- **property editing**: monster movement type (0–12, with names) and its parameters, sprite (only the ones with an animation for that type), energy, score, delay / respawn, expert-only flag, position, or the trigger zone in tiles (types 0 and 10, drawn as a frame inside the map); items: sprite and score; platforms and gates;
+- **property editing**: monster movement type (0–12, with names) and its parameters, sprite (only the ones with an animation for that type), energy, score, delay / respawn, expert-only flag, position, or the trigger zone in tiles (types 0 and 10, drawn as a frame inside the map); a new type starts from the parameters of its first original monster, and a walker's range (type 9) moves with it; items: sprite, position, y delta; platforms: sprite, position, raw bytes; gates: list only;
 - **add and delete** monsters, items and platforms (`N` new, `Delete` removes); limits: 150 monsters, a 2048-byte monster block, 70 items, 16 platforms; undo restores the level byte for byte;
 - **library** (`L`): animated cards of every monster, item and platform found in the 16 original levels, with their properties and the levels they appear in; search, and *Lerakás* places a copy in the current level;
 - static decorations (type 1, such as the spider web) are drawn under the other monsters;

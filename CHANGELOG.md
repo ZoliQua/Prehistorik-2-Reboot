@@ -2,6 +2,18 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org).
 
+## [0.4.1] - 2026-12-20
+
+### Fixed
+- Editor: keyboard shortcuts keep working after clicking a toolbar button, a sprite button or the expert-only checkbox.
+- Editor: a monster whose type is changed takes the parameters of the first original monster of that type (the walking range of type 9 placed around it) instead of zeros, so it moves.
+- Editor: a walker (type 9) keeps its walking range when it is dragged, nudged with the arrows or given a new x.
+- Editor: the zone width and height are shown and edited in tiles, as the map frame and the library show them.
+- Editor: type 2 vertical range and type 4 radius are signed bytes, as the engine reads them.
+- Editor: Cmd/Ctrl+Z while a number field is half typed drops the typed value instead of committing it after the undo.
+- Editor: the library is harvested again when new game files are imported.
+- README: what the property panel edits for items, platforms and gates.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

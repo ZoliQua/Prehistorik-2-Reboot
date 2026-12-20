@@ -13,7 +13,10 @@ A **Prehistorik 2** (Titus, 1993) hű, visszafejtésen alapuló átirata **macOS
 - **Új menüpontok**: `3-LEVEL SELECT` (10 pálya, 6 titkos pálya és `CONTINUE`) és `4-SETTINGS`: HD mód, örök élet, teljes képernyő, képszélesség (320 / 400 / 432 széles) és `CONTROLS`.
 - **Mentés és folytatás**: minden pálya elején automatikus mentés; a `LEVEL SELECT > CONTINUE` ponttal, életekkel, bunkóval folytatja.
 - **Átállítható irányítás**: minden művelethez egy billentyű és egy kontrollergomb; a nyilak, a Space/Return és az Esc a menükben mindig működnek.
-- **Pályanéző és -szerkesztő** a böngészőben és a Mac-es appban (`SETTINGS > EDITOR`): minden pálya nagyítással, mozgatással; csempék rajzolása, tárgyak, szörnyek, platformok és a kezdőpont áthelyezése; tulajdonságpanel (mozgástípus, paraméterek, sprite, energia, pontszám, késleltetés, csak szakértő módban, indító zóna), objektumok hozzáadása és törlése, valamint könyvtár az eredeti pályák összes szörnyéről, tárgyáról és platformjáról; a Mac-es appban ugyanez a szerkesztő; limitek: 150 szörny, 2048 bájtos szörnyblokk, 70 tárgy, 16 platform; a játék a szerkesztett pályát tölti be.
+- **Pályanéző és -szerkesztő** a böngészőben és a Mac-es appban (`SETTINGS > EDITOR`): minden pálya nagyítással, mozgatással; csempék rajzolása, tárgyak, szörnyek, platformok és a kezdőpont áthelyezése; a játék a szerkesztett pályát tölti be.
+  - **Tulajdonságpanel**: szörnyek: mozgástípus, paraméterek, sprite, energia, pontszám, késleltetés, csak szakértő módban, pozíció vagy indító zóna (csempében); új típusnál az első eredeti ilyen szörny paramétereivel indul, a járkáló (9-es típus) útvonala vele együtt mozog; tárgyak: sprite, pozíció, y delta; platformok: sprite, pozíció, nyers bájtok; kapuk: csak lista.
+  - **Hozzáadás és törlés**; limitek: 150 szörny, 2048 bájtos szörnyblokk, 70 tárgy, 16 platform.
+  - **Könyvtár** az eredeti pályák összes szörnyéről, tárgyáról és platformjáról.
 - **Mac-es app** és **böngészős** változat.
 
 ## 🔧 Fordítás
