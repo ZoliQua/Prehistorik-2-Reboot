@@ -540,7 +540,7 @@ static void monster_func1_type12(struct object_t *obj) {
 		if (g_vars.objects_tbl[1].x_pos < obj->x_pos) {
 			x_vel = -x_vel;
 		}
-		obj->data.m.x_velocity = x_vel << 4;
+		obj->data.m.x_velocity = x_vel * 16;
 		obj->data.m.state = 1;
 	} else if (state == 1) {
 		if (obj->spr_num & 0x2000) { /* original: 1020:75ec - on screen this frame */

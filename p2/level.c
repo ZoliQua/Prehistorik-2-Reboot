@@ -1235,7 +1235,7 @@ static void level_monster_die(struct object_t *obj, struct level_monster_t *m, s
 			m->flags &= ~8;
 		}
 		int dy = MIN(g_vars.player_club_power, 25);
-		dy = (-dy) << 3;
+		dy = -dy * 8;
 		obj->data.m.y_velocity = dy;
 		int dx = dy >> 1;
 		if ((obj_player->spr_num & 0x8000) == 0) {
@@ -1962,7 +1962,7 @@ static void level_update_player_x_velocity() {
 static void level_update_player_hdir_x_velocity(int x_vel) {
 	int16_t f = 0;
 	if (g_vars.input.key_hdir) {
-		f = g_vars.objects_tbl[1].data.p.hdir << 4;
+		f = g_vars.objects_tbl[1].data.p.hdir * 16;
 	}
 	f >>= g_vars.objects_tbl[1].x_friction;
 	const int16_t dx = g_vars.objects_tbl[1].x_velocity + f;

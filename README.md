@@ -1,65 +1,125 @@
+# 🦴 Prehistorik 2 Reboot
 
-# Blues Brothers
+**English** · [Magyar](README.hu.md)
 
-This is a rewrite of the [Blues Brothers](https://www.mobygames.com/game/blues-brothers) and [Blues Brothers: Jukebox Adventure](https://www.mobygames.com/game/blues-brothers-jukebox-adventure) game engines developed by [Titus Interactive](https://www.mobygames.com/company/titus-interactive-sa).
+A faithful, reverse-engineered port of **Prehistorik 2** (Titus, 1993) for **macOS** and the **browser** (WebAssembly), with an optional **HD renderer**, level select and settings, built on the [blues](https://github.com/cyxx/blues) engine reimplementation.
 
-![Screenshot1](blues1.png) ![Screenshot2](bbja2.png)
+![version](https://img.shields.io/badge/version-0.1.0-blue)
+![license](https://img.shields.io/badge/license-see%20LICENSE-lightgrey)
+![C](https://img.shields.io/badge/C-99-00599C?logo=c&logoColor=white)
+![SDL2](https://img.shields.io/badge/SDL-2-1d4f91)
+![WebAssembly](https://img.shields.io/badge/WebAssembly-Emscripten-654ff0?logo=webassembly&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-11%2B-000000?logo=apple&logoColor=white)
 
-There is also support for [Prehistorik 2](https://www.mobygames.com/game/prehistorik-2).
+> ⚠️ **No game data is included.** Prehistorik 2 is © Titus Interactive. You need your own copy of the DOS game (for example the GOG release) and point the port at its `*.SQZ` / `*.TRK` files.
 
-## Requirements
+---
 
-### Blues Brothers
+## 📑 Table of contents
 
-The data files of the Amiga or DOS version, full game or [demo](https://archive.org/details/TheBluesBrothers_1020), are required.
+- [Features](#-features)
+- [Getting the game data](#-getting-the-game-data)
+- [Building](#-building)
+- [Running](#-running)
+- [Controls](#%EF%B8%8F-controls)
+- [Faithfulness to the original](#-faithfulness-to-the-original)
+- [Project layout](#%EF%B8%8F-project-layout)
+- [Testing](#-testing)
+- [Versioning](#-versioning)
+- [Contributing](#-contributing)
+- [Licence](#-licence)
+
+## ✨ Features
+
+- **Faithful gameplay**: timings, monster spawning, front tiles, the attract demo and the hidden key combinations follow the original DOS executable, which was disassembled and compared routine by routine.
+- **HD mode**: every sprite and tile is upscaled 2× with an xBR filter and the game draws at 640×400. Switchable at run time.
+- **Title menu additions**: `3-LEVEL SELECT` (all 10 levels and 6 secret levels) and `4-SETTINGS` (HD mode, immortality). Settings are saved.
+- **macOS app** bundle and a **browser** version (keyboard, gamepad, settings saved in IndexedDB).
+- Hidden extras of the original: the developers' photos (Ctrl+Alt+E on the game over screen), the credits (Ctrl+Alt+W), F1/F2.
+
+## 💾 Getting the game data
+
+Copy the data files of the DOS version (`*.SQZ`, `*.TRK`) into one folder. With the GOG release they are inside the application bundle. The demo version works too.
+
+## 🔧 Building
+
+### macOS (native)
+
+```sh
+brew install sdl2 libmodplug
+make            # builds ./blues
+make app        # installs the build into "../Prehistorik 2.app" (APP=path to override)
+```
+
+### Browser (WebAssembly)
+
+Requires [emsdk](https://emscripten.org/docs/getting_started/downloads.html) in `~/emsdk` and libmodplug in `web/third_party/libmodplug`:
+
+```sh
+git clone https://github.com/Konstanty/libmodplug web/third_party/libmodplug
+make web        # output in web/dist
+web/serve.sh    # http://127.0.0.1:8642
+```
+
+The page asks for the game files; they stay in the browser and are never uploaded.
+
+## ▶️ Running
 
 ```
-*.BIN, *.CK1, *.CK2, *.SQL, *.SQV, *.SQZ
+blues --datapath=PATH [--scale=N] [--filter=nearest|linear|xbr] [--level=NUM] [--fullscreen]
 ```
 
-For sounds and music, the Amiga version files or the [ExoticA](https://www.exotica.org.uk/wiki/The_Blues_Brothers) set need to be copied.
+`--filter=xbr` starts in HD mode. `--level=NUM` (0–15) starts at a level.
 
-### Jukebox Adventure
+## 🎮️ Controls
 
-The data files of the DOS version are required.
+| Key | Action |
+|-----|--------|
+| Arrows | move, up = jump, down = crouch |
+| Space / Ctrl | fire (club) |
+| Num 5 | look ahead |
+| P | pause |
+| F1 / F2 | lose a life / quit to game over |
+| Esc | back to the menu |
+| 1–4 | menu choices |
 
-```
-*.EAT, *.MOD
-```
+## 🔍 Faithfulness to the original
 
-### Prehistorik 2
+The reverse engineering notes live outside this repository (the disassembly contains copyrighted code). Every behaviour change in the engine is commented with the address of the original routine, for example `/* original: 1020:2732 */`. Port-only additions are marked `/* port */`.
 
-The data files of the DOS version, full game or [demo](http://cd.textfiles.com/ccbcurrsh1/demos/pre2.zip), are required.
+## 🗂️ Project layout
 
-```
-*.SQZ, *.TRK
-```
+| Path | What it is |
+|------|------------|
+| `p2/` | Prehistorik 2 game code (levels, monsters, bosses, menus, `menu_ext.c` for the port menus) |
+| `sys_sdl2.c` | SDL2 backend: window, input, HD renderer |
+| `xbr.c` | xBR 2× upscaler |
+| `web/` | WebAssembly backend (`src/`) and page (`shell/`) |
+| `mac/` | macOS app bundle scripts |
+| `bb/`, `ja/` | Blues Brothers and Jukebox Adventure (upstream, unchanged) |
 
-## Changes
+## 🧪 Testing
 
-Compared to the original DOS executables, the rewritten engines feature:
+The SDL backend has test hooks driven by environment variables:
 
-- horizontal scrolling
-- configurable screen size
-- game cheats: unlimited lifes and energy, no hit
+| Variable | Effect |
+|----------|--------|
+| `BLUES_TEST_INPUT=1` | taps fire, then runs right and jumps |
+| `BLUES_TEST_INPUT=2` | random explorer input (`BLUES_TEST_SEED`) |
+| `BLUES_TEST_KEYS="ms:key,..."` | scripted key presses |
+| `BLUES_TEST_EXIT_MS` | quit after the given time |
+| `BLUES_DUMP_FRAMES=dir` | save frames as BMP (`BLUES_DUMP_EVERY`) |
 
+With a sanitizer build (`make CFLAGS="-O1 -g -fsanitize=address,undefined"`) and `SDL_VIDEODRIVER=offscreen`, every level can be run headless.
 
-## Running
+## 🏷️ Versioning
 
-By default, the executable loads the data files from the current directory.
-This can be changed using command line switches.
+[Semantic versioning](https://semver.org); the current version is in [`VERSION`](VERSION) and the changes in [`CHANGELOG.md`](CHANGELOG.md). Releases are tagged `vX.Y.Z`.
 
-```
-Usage: blues [OPTIONS]...
-  --datapath=PATH   Path to data files (default '.')
-  --level=NUM       Start at level NUM
-  --cheats=MASK     Cheats bitmask
-  --startpos=XxY    Start at position (X,Y)
-  --fullscreen      Enable fullscreen
-  --scale=N         Graphics scaling factor (default 2)
-  --filter=NAME     Graphics scaling filter (default 'nearest')
-  --screensize=WxH  Graphics screen size (default 320x200)
-  --cga             Enable CGA colors
-  --dosscroll       Enable DOS style screen scrolling
-  --hybrid          Enable fuchsia color as in Hybrid crack
-```
+## 🤝 Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Security issues: [SECURITY.md](SECURITY.md).
+
+## 📜 Licence
+
+See [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). The original engine reimplementation is by Gregory Montoir and contributors ([cyxx/blues](https://github.com/cyxx/blues), README kept as [README.upstream.md](README.upstream.md)). Prehistorik 2 and its data are © Titus Interactive and are not part of this project.
