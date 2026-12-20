@@ -17,7 +17,7 @@ done
 cp "$HERE/pre2-editor" "$C/MacOS/pre2-editor"
 rm -rf "$C/Resources/editor"
 mkdir -p "$C/Resources/editor"
-cp "$HERE"/web/dist/editor/{index.html,editor.js,editor.css,editor_wasm.js,editor_wasm.wasm} "$C/Resources/editor/"
+cp "$HERE"/web/dist/editor/*.js "$HERE"/web/dist/editor/{index.html,editor.css,editor_wasm.wasm} "$C/Resources/editor/"
 cp "$HERE/mac/launcher.sh" "$C/MacOS/launcher.sh"
 chmod +x "$C/MacOS/launcher.sh"
 codesign --force --deep -s - "$APP"

@@ -70,7 +70,7 @@
     const pic = el('div', 'pic');
     let frames = [];
     if (e.kind === 'monsters') {
-      frames = E.monsterAnim(e.sample).filter((n) => n < E.SPR_COUNT);
+      frames = E.monsterAnim(e.sample);
       const cv = el('canvas'); cv.width = 192; cv.height = 144;
       const anim = animator(cv, frames);
       if (anim) { anim(0); animators.push(anim); }
@@ -146,6 +146,7 @@
     const E = ed();
     if (!E || !E.state.raw) return;
     tab = TABS.includes(filterTab) ? filterTab : 'monsters';
+    $('lib-search').value = '';
     render();
     if (!dlg.open) dlg.showModal();
     $('lib-search').focus();

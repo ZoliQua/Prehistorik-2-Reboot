@@ -338,7 +338,8 @@ function monsterAnim(m) {
     if (w >= 0x8000) { p += w - 0x10000; continue; }
     if (seen.has(p) || (frames.length && (w === 0x7D00 || w === 0x7D01))) break; // looped, or the section ends
     seen.add(p);
-    frames.push(SPR_MONSTERS_OFFSET + (w & 0x1FFF));
+    const f = SPR_MONSTERS_OFFSET + (w & 0x1FFF);
+    if (f < SPR_COUNT) frames.push(f);
     p += 2;
   }
   animCache.set(key, frames);
@@ -763,6 +764,8 @@ function initUi() {
   $('png').onclick = () => state.mapCanvas.toBlob((b) => download(`level${state.level + 1}.png`, b, 'image/png'));
   window.addEventListener('keydown', (ev) => {
     const t = ev.target;
+    // a focused form control keeps its keys (also the toolbar checkbox and buttons)
+    if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(t.tagName) && !(ev.metaKey || ev.ctrlKey)) return;
     if (t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type !== 'checkbox')) return;
     if (t.closest && t.closest('dialog')) return; // the library dialog handles its own keys
     // in the property panel (its buttons and checkboxes) only the Cmd/Ctrl shortcuts: Delete, the
