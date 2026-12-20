@@ -5,6 +5,7 @@
 #include "resource.h"
 #include "sys.h"
 #include "util.h"
+#include "hd.h"
 
 static const bool _score_8_digits = true; /* maximum score 99.999.999 */
 
@@ -316,7 +317,7 @@ static void load_level_data(int num) {
 	}
 }
 
-static void level_draw_tile(int tile_num, int x, int y) {
+static void level_draw_tile(int tile_num, int x, int y, int map_offset) {
 	const int num = READ_LE_UINT16(g_res.leveldat + g_vars.tilemap.size + tile_num * 2);
 	const uint8_t *tiledat;
 	if (num < 0x100) {
@@ -324,7 +325,7 @@ static void level_draw_tile(int tile_num, int x, int y) {
 	} else {
 		tiledat = g_res.uniondat + (num - 256) * 128;
 	}
-	video_draw_tile(tiledat, x * 16 - g_vars.tilemap.scroll_dx, y * 16 - g_vars.tilemap.scroll_dy);
+	video_draw_tile_cell(tiledat, x * 16 - g_vars.tilemap.scroll_dx, y * 16 - g_vars.tilemap.scroll_dy, (g_vars.level_num << 16) | (map_offset & 0xFFFF));
 }
 
 static void level_update_tilemap() {
@@ -355,7 +356,7 @@ static void level_update_tilemap() {
 			const uint8_t tile_num = level_get_tile(offset + x);
 			g_vars.tile_attr2_flags |= g_res.level.tile_attributes2[tile_num];
 			const uint8_t num = g_vars.level_animated_tiles_current_tbl[tile_num];
-			level_draw_tile(num, x, y);
+			level_draw_tile(num, x, y, offset + x);
 		}
 		offset += 256;
 	}
@@ -1262,8 +1263,10 @@ static bool level_collide_axe_monsters(struct object_t *axe_obj) {
 			continue;
 		}
 		obj->spr_num |= 0x4000; /* original: 1020:8c41, hit marker */
+		/* original: 1020:8c48, unsigned byte subtract, the monster dies on the borrow */
+		const bool borrow = obj->data.m.energy < g_vars.player_club_power;
 		obj->data.m.energy -= g_vars.player_club_power;
-		if (obj->data.m.energy < 0) {
+		if (borrow) {
 			play_sound(2);
 			level_monster_die(obj, m, axe_obj);
 		} else {
@@ -1482,7 +1485,7 @@ static void level_update_objects_axe() {
 static int level_get_tile_monster_offset(uint8_t tile_num, struct object_t *obj) {
 	const uint8_t attr = g_res.level.tile_attributes3[tile_num];
 	if ((attr & 0x30) == 0) {
-		return attr;
+		return (int8_t)attr; /* original: 1020:7df0 area, sign extended (cbw); no level has such a value */
 	}
 	int x = (obj->x_pos & 15) / 3;
 	if (attr & 0x10) {
@@ -4173,4 +4176,131 @@ void do_level() {
 		level_update_player_bonuses();
 		level_shake_screen();
 	}
+}
+
+/* port: writes the graphics of every level for the HD pack tools (tools/hdpack), see hd.h */
+void level_hd_dump(const char *dir) {
+	char base[1024];
+	FILE *index = 0;
+	snprintf(base, sizeof(base), "%s/dump.txt", dir);
+	index = fopen(base, "w");
+	if (!index) {
+		fprintf(stderr, "Cannot write to '%s'\n", dir);
+		return;
+	}
+	fprintf(index, "dump 1\n");
+	/* sprites: one sheet, each sprite with a 4 pixel transparent border, written once per level palette */
+	enum { SHEET_W = 1024, GAP = 4 };
+	static struct sys_rect_t r[1024];
+	int count = 0, x = 0, y = 0, row_h = 0, offset = 0;
+	for (int i = 0; count < g_res.spr_monsters_count; ++i) {
+		if (g_res.dos_demo && (i >= 305 && i < 312)) {
+			continue;
+		}
+		uint8_t value = spr_size_tbl[i * 2];
+		value = (value >> 3) | ((value & 7) << 5);
+		if ((value & 0xE0) != 0) {
+			value &= ~0xE0;
+			++value;
+		}
+		const int h = spr_size_tbl[i * 2 + 1], w = value * 8;
+		if (x + w + 2 * GAP > SHEET_W) {
+			x = 0;
+			y += row_h;
+			row_h = 0;
+		}
+		r[count].x = x + GAP;
+		r[count].y = y + GAP;
+		r[count].w = w;
+		r[count].h = h;
+		x += w + 2 * GAP;
+		row_h = MAX(row_h, h + 2 * GAP);
+		++count;
+	}
+	const int sheet_h = y + row_h;
+	uint8_t *sheet = (uint8_t *)calloc(SHEET_W * sheet_h, 1);
+	count = 0;
+	for (int i = 0; count < g_res.spr_monsters_count; ++i) {
+		if (g_res.dos_demo && (i >= 305 && i < 312)) {
+			continue;
+		}
+		video_decode_planar(g_res.sprites + offset, sheet + r[count].y * SHEET_W + r[count].x, SHEET_W, r[count].w, r[count].h, 0xFF);
+		offset += r[count].w * r[count].h / 2;
+		fprintf(index, "sprite %d %016llx %d %d %d %d\n", count, (unsigned long long)hd_hash(sheet + r[count].y * SHEET_W + r[count].x, r[count].w, r[count].h, SHEET_W), r[count].x, r[count].y, r[count].w, r[count].h);
+		++count;
+	}
+	for (int variant = 0; variant < 32; ++variant) {
+		/* every level with its palette, then with the light palette (light on/off items) */
+		const int num = variant & 15;
+		const bool light = variant >= 16;
+		g_vars.level_num = num;
+		load_level_data(num);
+		if (light) {
+			bool has_light_items = false;
+			for (int i = 0; i < MAX_LEVEL_ITEMS; ++i) {
+				const uint16_t spr_num = g_res.level.items_tbl[i].spr_num;
+				has_light_items |= (spr_num == 180 || spr_num == 181);
+			}
+			if (!has_light_items) {
+				continue;
+			}
+		}
+		const uint8_t *pal = light ? light_palette_data : palettes_tbl[num];
+		fprintf(index, "level %d%s\n", num, light ? " light" : "");
+		/* the background picture */
+		snprintf(base, sizeof(base), "%s/level%02d%s_back", dir, num, light ? "_light" : "");
+		hd_write_indexed(base, g_res.background, 320, 200, 320, pal, -1);
+		/* the sprites in this palette */
+		snprintf(base, sizeof(base), "%s/level%02d%s_sprites", dir, num, light ? "_light" : "");
+		hd_write_indexed(base, sheet, SHEET_W, sheet_h, SHEET_W, pal, 0);
+		/* every tile of the level, with the animation frames */
+		uint8_t tile[256];
+		const int map_w = 256 * 16, map_h = g_vars.tilemap.h * 16;
+		uint8_t *map = (uint8_t *)calloc(map_w * map_h, 1);
+		uint8_t *tiles = (uint8_t *)calloc(256 * 256, 1);
+		for (int t = 0; t < 256; ++t) {
+			const int n = READ_LE_UINT16(g_res.leveldat + g_vars.tilemap.size + t * 2);
+			if (n == 0xFFFF) {
+				continue;
+			}
+			const uint8_t *src = (n < 0x100) ? g_res.leveldat + g_vars.tilemap.size + 512 + n * 128 : g_res.uniondat + (n - 256) * 128;
+			for (int j = 0; j < 16; ++j) {
+				for (int i = 0; i < 8; ++i) {
+					tile[j * 16 + i * 2] = src[j * 8 + i] >> 4;
+					tile[j * 16 + i * 2 + 1] = src[j * 8 + i] & 15;
+				}
+			}
+			const int tx = (t & 15) * 16, ty = (t >> 4) * 16;
+			for (int j = 0; j < 16; ++j) {
+				memcpy(tiles + (ty + j) * 256 + tx, tile + j * 16, 16);
+			}
+			fprintf(index, "tile %d %016llx %d %d\n", t, (unsigned long long)hd_hash(tile, 16, 16, 16), tx, ty);
+		}
+		snprintf(base, sizeof(base), "%s/level%02d%s_tiles", dir, num, light ? "_light" : "");
+		hd_write_indexed(base, tiles, 256, 256, 256, pal, 0);
+		/* the whole map, as drawn by level_update_tilemap with the first animation frame */
+		fprintf(index, "map %d %d\n", 256, g_vars.tilemap.h);
+		for (int my = 0; my < g_vars.tilemap.h; ++my) {
+			for (int mx = 0; mx < 256; ++mx) {
+				const int t = g_vars.tile_tbl1[g_res.leveldat[my * 256 + mx]];
+				const int n = READ_LE_UINT16(g_res.leveldat + g_vars.tilemap.size + t * 2);
+				fprintf(index, "%s%d", mx ? " " : "", t);
+				if (n == 0xFFFF) {
+					continue;
+				}
+				const int tx = (t & 15) * 16, ty = (t >> 4) * 16;
+				for (int j = 0; j < 16; ++j) {
+					memcpy(map + (my * 16 + j) * map_w + mx * 16, tiles + (ty + j) * 256 + tx, 16);
+				}
+			}
+			fprintf(index, "\n");
+		}
+		snprintf(base, sizeof(base), "%s/level%02d%s_map", dir, num, light ? "_light" : "");
+		hd_write_indexed(base, map, map_w, map_h, map_w, pal, 0);
+		free(map);
+		free(tiles);
+	}
+	free(sheet);
+	fclose(index);
+	fprintf(stdout, "HD dump written to '%s'\n", dir);
 }

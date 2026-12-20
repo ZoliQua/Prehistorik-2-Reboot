@@ -23,7 +23,7 @@ P2 := bosses.c game.c level.c menu_ext.c monsters.c resource.c screen.c sound.c 
 BB_SRCS := $(foreach f,$(BB),bb/$f)
 JA_SRCS := $(foreach f,$(JA),ja/$f)
 P2_SRCS := $(foreach f,$(P2),p2/$f)
-TOP_SRCS := main.c mixer.c sys_sdl2.c util.c xbr.c
+TOP_SRCS := main.c mixer.c sys_sdl2.c util.c xbr.c hd.c
 SRCS := $(BB_SRCS) $(JA_SRCS) $(P2_SRCS) $(TOP_SRCS)
 OBJS := $(SRCS:.c=.o)
 DEPS := $(SRCS:.c=.d)
@@ -50,7 +50,7 @@ game_p2.o: $(P2_SRCS:.c=.o)
 	ld -r -o $@ $^
 	$(LOCALIZE)
 
-blues: main.o mixer.o sys_sdl2.o util.o xbr.o game_bb.o game_ja.o game_p2.o
+blues: main.o mixer.o sys_sdl2.o util.o xbr.o hd.o game_bb.o game_ja.o game_p2.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(SDL_LIBS) $(MODPLUG_LIBS)
 
 # the macOS application bundle (APP=path/to/Prehistorik 2.app)

@@ -123,6 +123,9 @@ void video_copy_img(const uint8_t *src) {
 }
 
 void video_copy_background() {
+	if (g_sys.hd_record_background) { /* port: HD packs */
+		g_sys.hd_record_background(g_res.background, 320, 200);
+	}
 	if (GAME_SCREEN_W * GAME_SCREEN_H == 64000) {
 		memcpy(g_res.vga, g_res.background, 320 * 200);
 	} else {
@@ -141,7 +144,21 @@ void video_draw_panel(const uint8_t *src) {
 	decode_planar(src, g_res.vga + h * GAME_SCREEN_W + x, GAME_SCREEN_W, 320, 23, 0xFF);
 }
 
+static void draw_tile(const uint8_t *src, int x_offset, int y_offset);
+
 void video_draw_tile(const uint8_t *src, int x_offset, int y_offset) {
+	video_draw_tile_cell(src, x_offset, y_offset, -1);
+}
+
+/* cell: (level << 16) | map offset of the tile, for the HD packs; -1 if unknown */
+void video_draw_tile_cell(const uint8_t *src, int x_offset, int y_offset, int cell) {
+	if (g_sys.hd_record_tile) { /* port: HD packs */
+		g_sys.hd_record_tile(src, x_offset, y_offset, cell);
+	}
+	draw_tile(src, x_offset, y_offset);
+}
+
+static void draw_tile(const uint8_t *src, int x_offset, int y_offset) {
 	int tile_w = 16;
 	if (x_offset < 0) {
 		tile_w += x_offset;
@@ -190,6 +207,10 @@ void video_convert_tiles(uint8_t *data, int len) {
 		convert_planar_tile_4bpp(data + offset, buffer, 8);
 		memcpy(data + offset, buffer, 16 * 8);
 	}
+}
+
+void video_decode_planar(const uint8_t *src, uint8_t *dst, int dst_pitch, int w, int h, uint8_t transparent_color) {
+	decode_planar(src, dst, dst_pitch, w, h, transparent_color);
 }
 
 void video_load_front_tiles() {

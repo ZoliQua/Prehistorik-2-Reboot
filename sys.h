@@ -41,6 +41,14 @@ enum sys_transition_e {
 	TRANSITION_CURTAIN
 };
 
+enum sys_hd_mode_e {
+	HD_MODE_OFF,   /* original pixels */
+	HD_MODE_XBR2,  /* xBR 2x */
+	HD_MODE_XBR4,  /* xBR 4x */
+	HD_MODE_PACK,  /* HD pack images (4x), xBR 4x where the pack has none */
+	HD_MODE_COUNT
+};
+
 struct sys_t {
 	struct input_t	input;
 	void	(*init)();
@@ -69,9 +77,22 @@ struct sys_t {
 	void	(*render_clear_sprites)();
 	void	(*render_set_sprites_clipping_rect)(int x, int y, int w, int h);
 	void	(*print_log)(FILE *fp, const char *s);
-	/* optional (may be 0): HD (2x upscaled) graphics on/off */
-	void	(*set_hd_mode)(bool on);
-	bool	(*get_hd_mode)();
+	/* optional (may be 0): HD graphics, one of enum sys_hd_mode_e; get_hd_modes returns the
+	 * bitmask of the modes the backend offers (1 << mode) */
+	void	(*set_hd_mode)(int mode);
+	int	(*get_hd_mode)();
+	int	(*get_hd_modes)();
+	/* optional (may be 0): how the game builds a level frame, for the HD packs: the background
+	 * picture copied (tiled every 320 pixels) and each 16x16 tile (4bpp, 2 pixels per byte,
+	 * colour 0 transparent) drawn at x, y (before clipping); cell identifies the place of the
+	 * tile in the level ((level << 16) | map offset) or is -1 */
+	void	(*hd_record_background)(const uint8_t *bitmap, int w, int h);
+	void	(*hd_record_tile)(const uint8_t *tile4bpp, int x, int y, int cell);
+	/* optional (may be 0): directory of the HD pack (pack.txt), set before set_screen_size */
+	void	(*set_hd_pack_path)(const char *dir);
+	/* optional (may be 0): window settings */
+	void	(*set_fullscreen)(bool on);
+	bool	(*get_fullscreen)();
 	/* optional (may be 0): directory for the settings file, ends with '/'; storage_changed is
 	 * called after writing there */
 	const char *	(*get_pref_path)();

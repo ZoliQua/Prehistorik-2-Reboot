@@ -515,12 +515,16 @@ static void print_log(FILE *fp, const char *s) {
 }
 
 /* HD mode = the xBR filter of the page renderer (the page keeps it in its own settings too) */
-static void web_set_hd_mode(bool on) {
-	EM_ASM({ if (Module.setHdMode) Module.setHdMode($0); }, on ? 1 : 0);
+static void web_set_hd_mode(int mode) {
+	EM_ASM({ if (Module.setHdMode) Module.setHdMode($0); }, mode != HD_MODE_OFF ? 1 : 0);
 }
 
-static bool web_get_hd_mode() {
-	return EM_ASM_INT({ return Module.getHdMode ? Module.getHdMode() : 0; }) != 0;
+static int web_get_hd_mode() {
+	return EM_ASM_INT({ return Module.getHdMode ? Module.getHdMode() : 0; }) != 0 ? HD_MODE_XBR2 : HD_MODE_OFF;
+}
+
+static int web_get_hd_modes() {
+	return (1 << HD_MODE_OFF) | (1 << HD_MODE_XBR2);
 }
 
 static const char *web_get_pref_path() {
@@ -638,6 +642,7 @@ struct sys_t g_sys = {
 	.print_log = print_log,
 	.set_hd_mode = web_set_hd_mode,
 	.get_hd_mode = web_get_hd_mode,
+	.get_hd_modes = web_get_hd_modes,
 	.get_pref_path = web_get_pref_path,
 	.storage_changed = web_storage_changed,
 };

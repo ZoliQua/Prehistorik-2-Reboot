@@ -5,6 +5,7 @@
 #include "sys.h"
 #include "util.h"
 #include "menu_ext.h"
+#include "hd.h"
 
 struct vars_t g_vars;
 
@@ -1202,9 +1203,56 @@ uint16_t random_get_number3(uint16_t x) {
 	return rol16(x, 3);
 }
 
+/* port: the full screen pictures for tools/hdpack, as the screens above show them */
+static void hd_dump_screens(const char *dir) {
+	static const char *chunky[] = { "TITUS.SQZ", "PRESENT.SQZ", "CASTLE.SQZ", "MENU.SQZ", "THEEND.SQZ", 0 };
+	char base[1024];
+	int n = 0;
+	for (int i = 0; chunky[i]; ++i) {
+		uint8_t *data = load_file(chunky[i]);
+		if (!data) {
+			continue;
+		}
+		if (strcmp(chunky[i], "MENU.SQZ") == 0) {
+			menu_draw_extra_lines(data + 768);
+		}
+		snprintf(base, sizeof(base), "%s/picture%04d", dir, 9000 + n++);
+		hd_write_indexed(base, data + 768, 320, 200, 320, data, -1);
+		if (strcmp(chunky[i], "PRESENT.SQZ") == 0 && g_uncompressed_size != 65536 + 768) {
+			memmove(data + 768, data + 0x1030 * 16, 93 * 320);
+			snprintf(base, sizeof(base), "%s/picture%04d", dir, 9000 + n++);
+			hd_write_indexed(base, data + 768, 320, 200, 320, present_palette_data, -1);
+		}
+		free(data);
+	}
+	static const struct {
+		const char *name;
+		const uint8_t *palette;
+	} planar[] = {
+		{ "GAMEOVER.SQZ", gameover_palette_data },
+		{ "MENU2.SQZ", 0 },
+		{ 0, 0 }
+	};
+	for (int i = 0; planar[i].name; ++i) {
+		uint8_t *data = load_file(planar[i].name);
+		if (!data) {
+			continue;
+		}
+		video_copy_img(data);
+		snprintf(base, sizeof(base), "%s/picture%04d", dir, 9000 + n++);
+		hd_write_indexed(base, g_res.background, 320, 200, 320, planar[i].palette ? planar[i].palette : data + 32000, -1);
+		free(data);
+	}
+}
+
 static void game_run() {
 	video_init();
 	video_convert_tiles(g_res.uniondat, g_res.unionlen);
+	if (g_options.hd_dump_dir) { /* port: graphics for tools/hdpack */
+		hd_dump_screens(g_options.hd_dump_dir);
+		level_hd_dump(g_options.hd_dump_dir);
+		return;
+	}
 	g_vars.level_num = g_options.start_level;
 	settings_load(); /* port: HD mode and immortal, from the settings screen */
 	demo_init_buffer(); /* original: 1020:00c2, KEYB.SQZ */

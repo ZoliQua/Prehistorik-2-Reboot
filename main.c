@@ -16,6 +16,8 @@ static const char *DEFAULT_SCALE_FILTER = 0; // nearest pixel sampling
 static const char *USAGE =
 	"Usage: %s [OPTIONS]...\n"
 	"  --datapath=PATH   Path to data files (default '.')\n"
+	"  --hdpack=PATH     Path to the HD pack (default DATAPATH/hd)\n"
+	"  --hd-dump=PATH    Write the game graphics for the HD pack tools to PATH\n"
 	"  --level=NUM       Start at level NUM\n"
 	"  --cheats=MASK     Cheats mask\n"
 	"  --startpos=XxY    Start at position (X,Y)\n"
@@ -54,6 +56,7 @@ static struct game_t *detect_game(const char *data_path) {
 
 int main(int argc, char *argv[]) {
 	const char *data_path = DEFAULT_DATA_PATH;
+	const char *hd_pack_path = 0;
 	int scale_factor = DEFAULT_SCALE_FACTOR;
 	const char *scale_filter = DEFAULT_SCALE_FILTER;
 	bool fullscreen = false;
@@ -79,6 +82,8 @@ int main(int argc, char *argv[]) {
 	while (1) {
 		static struct option options[] = {
 			{ "datapath",   required_argument, 0, 1 },
+			{ "hdpack",     required_argument, 0, 13 },
+			{ "hd-dump",    required_argument, 0, 14 },
 			{ "level",      required_argument, 0, 2 },
 			{ "debug",      required_argument, 0, 3 },
 			{ "cheats",     required_argument, 0, 4 },
@@ -145,6 +150,12 @@ int main(int argc, char *argv[]) {
 		case 12:
 			g_options.hybrid_color = true;
 			break;
+		case 13:
+			hd_pack_path = strdup(optarg);
+			break;
+		case 14:
+			g_options.hd_dump_dir = strdup(optarg);
+			break;
 		default:
 			fprintf(stdout, USAGE, argv[0]);
 			return -1;
@@ -156,6 +167,15 @@ int main(int argc, char *argv[]) {
 		fprintf(stdout, "No data files found\n");
 	} else {
 		g_sys.init();
+		if (g_sys.set_hd_pack_path) { /* port: HD pack in <datapath>/hd unless --hdpack is given */
+			char path[1024];
+			if (hd_pack_path) {
+				snprintf(path, sizeof(path), "%s", hd_pack_path);
+			} else {
+				snprintf(path, sizeof(path), "%s/hd", data_path);
+			}
+			g_sys.set_hd_pack_path(path);
+		}
 		g_sys.set_screen_size(GAME_SCREEN_W, GAME_SCREEN_H, game->name, scale_factor, scale_filter, fullscreen);
 		game->res_init(data_path, GAME_SCREEN_W * GAME_SCREEN_H);
 		game->snd_init();
@@ -166,6 +186,7 @@ int main(int argc, char *argv[]) {
 		game->res_fini();
 		g_sys.fini();
 	}
+	free((char *)hd_pack_path);
 	if (data_path != DEFAULT_DATA_PATH) {
 		free((char *)data_path);
 	}

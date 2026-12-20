@@ -129,17 +129,25 @@ void menu_draw_extra_lines(uint8_t *bitmap) {
 
 static struct {
 	bool loaded;
-	bool hd;
+	int hd;          /* enum sys_hd_mode_e */
 	bool immortal;
+	bool fullscreen;
 	uint32_t base_cheats; /* the command line cheats */
 } _settings;
 
 #define IMMORTAL_CHEATS (CHEATS_NO_HIT | CHEATS_UNLIMITED_LIFES | CHEATS_UNLIMITED_ENERGY)
 
+static int hd_modes() {
+	return g_sys.get_hd_modes ? g_sys.get_hd_modes() : (g_sys.set_hd_mode ? 3 : 1);
+}
+
 static void settings_apply() {
 	g_options.cheats = _settings.base_cheats | (_settings.immortal ? IMMORTAL_CHEATS : 0);
 	if (g_sys.set_hd_mode) {
 		g_sys.set_hd_mode(_settings.hd);
+	}
+	if (g_sys.set_fullscreen && g_sys.get_fullscreen && g_sys.get_fullscreen() != _settings.fullscreen) {
+		g_sys.set_fullscreen(_settings.fullscreen);
 	}
 }
 
@@ -154,7 +162,8 @@ static FILE *settings_open(const char *mode) {
 
 void settings_load() {
 	_settings.base_cheats = g_options.cheats;
-	_settings.hd = g_sys.get_hd_mode ? g_sys.get_hd_mode() : false;
+	_settings.hd = g_sys.get_hd_mode ? g_sys.get_hd_mode() : HD_MODE_OFF;
+	_settings.fullscreen = g_sys.get_fullscreen ? g_sys.get_fullscreen() : false;
 	_settings.immortal = false;
 	FILE *fp = settings_open("r");
 	if (fp) {
@@ -162,9 +171,11 @@ void settings_load() {
 		while (fgets(line, sizeof(line), fp)) {
 			int value;
 			if (sscanf(line, "hd=%d", &value) == 1) {
-				_settings.hd = value != 0;
+				_settings.hd = (value >= 0 && value < HD_MODE_COUNT && (hd_modes() & (1 << value))) ? value : HD_MODE_OFF;
 			} else if (sscanf(line, "immortal=%d", &value) == 1) {
 				_settings.immortal = value != 0;
+			} else if (sscanf(line, "fullscreen=%d", &value) == 1) {
+				_settings.fullscreen = value != 0;
 			}
 		}
 		fclose(fp);
@@ -176,7 +187,7 @@ void settings_load() {
 static void settings_save() {
 	FILE *fp = settings_open("w");
 	if (fp) {
-		fprintf(fp, "hd=%d\nimmortal=%d\n", _settings.hd ? 1 : 0, _settings.immortal ? 1 : 0);
+		fprintf(fp, "hd=%d\nimmortal=%d\nfullscreen=%d\n", _settings.hd, _settings.immortal ? 1 : 0, _settings.fullscreen ? 1 : 0);
 		fclose(fp);
 		if (g_sys.storage_changed) {
 			g_sys.storage_changed();
@@ -305,6 +316,30 @@ int do_level_select_screen() {
 	return num;
 }
 
+static const char *hd_mode_name(int mode) {
+	static const char *names[] = { "OFF", "2X", "4X", "PACK" };
+	return (mode >= 0 && mode < HD_MODE_COUNT) ? names[mode] : "OFF";
+}
+
+/* next available HD mode in the direction dir */
+static int hd_mode_step(int mode, int dir) {
+	const int modes = hd_modes();
+	for (int i = 0; i < HD_MODE_COUNT; ++i) {
+		mode = (mode + dir + HD_MODE_COUNT) % HD_MODE_COUNT;
+		if (modes & (1 << mode)) {
+			return mode;
+		}
+	}
+	return HD_MODE_OFF;
+}
+
+enum {
+	SETTING_HD,
+	SETTING_IMMORTAL,
+	SETTING_FULLSCREEN,
+	SETTING_COUNT
+};
+
 void do_settings_screen() {
 	if (!option_screen_open()) {
 		return;
@@ -313,27 +348,48 @@ void do_settings_screen() {
 	bool first = true;
 	for (;;) {
 		memcpy(_option_bitmap, _option_background, sizeof(_option_bitmap));
-		draw_text_centered(_option_bitmap, 104, "SETTINGS", &_menu2_yellow);
-		char line[32];
-		snprintf(line, sizeof(line), "HD MODE   %s", !g_sys.set_hd_mode ? " - " : (_settings.hd ? "ON " : "OFF"));
-		draw_text_centered(_option_bitmap, 130, line, row == 0 ? &_menu2_yellow : &_menu2_white);
-		snprintf(line, sizeof(line), "IMMORTAL  %s", _settings.immortal ? "ON " : "OFF");
-		draw_text_centered(_option_bitmap, 148, line, row == 1 ? &_menu2_yellow : &_menu2_white);
+		draw_text_centered(_option_bitmap, 102, "SETTINGS", &_menu2_yellow);
+		for (int i = 0; i < SETTING_COUNT; ++i) {
+			char line[32];
+			switch (i) {
+			case SETTING_HD:
+				snprintf(line, sizeof(line), "HD MODE    %-4s", g_sys.set_hd_mode ? hd_mode_name(_settings.hd) : "-");
+				break;
+			case SETTING_IMMORTAL:
+				snprintf(line, sizeof(line), "IMMORTAL   %-4s", _settings.immortal ? "ON" : "OFF");
+				break;
+			case SETTING_FULLSCREEN:
+				snprintf(line, sizeof(line), "FULLSCREEN %-4s", !g_sys.set_fullscreen ? "-" : (_settings.fullscreen ? "ON" : "OFF"));
+				break;
+			}
+			draw_text_centered(_option_bitmap, 124 + i * 16, line, row == i ? &_menu2_yellow : &_menu2_white);
+		}
 		option_screen_present(first);
 		first = false;
 		const int keys = option_screen_wait_key();
 		if (keys & OPT_KEY_BACK) {
 			break;
 		}
-		if (keys & (OPT_KEY_UP | OPT_KEY_DOWN)) {
-			row ^= 1;
+		if (keys & OPT_KEY_UP) {
+			row = (row + SETTING_COUNT - 1) % SETTING_COUNT;
+		} else if (keys & OPT_KEY_DOWN) {
+			row = (row + 1) % SETTING_COUNT;
 		} else if (keys & (OPT_KEY_FIRE | OPT_KEY_LEFT | OPT_KEY_RIGHT)) {
-			if (row == 0) {
+			const int dir = (keys & OPT_KEY_LEFT) ? -1 : 1;
+			switch (row) {
+			case SETTING_HD:
 				if (g_sys.set_hd_mode) {
-					_settings.hd = !_settings.hd;
+					_settings.hd = hd_mode_step(_settings.hd, dir);
 				}
-			} else {
+				break;
+			case SETTING_IMMORTAL:
 				_settings.immortal = !_settings.immortal;
+				break;
+			case SETTING_FULLSCREEN:
+				if (g_sys.set_fullscreen) {
+					_settings.fullscreen = !_settings.fullscreen;
+				}
+				break;
 			}
 			settings_apply();
 			settings_save();
@@ -341,4 +397,3 @@ void do_settings_screen() {
 	}
 	option_screen_close();
 }
-

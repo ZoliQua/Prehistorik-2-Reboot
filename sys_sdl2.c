@@ -3,6 +3,7 @@
 #include "sys.h"
 #include "util.h"
 #include "xbr.h"
+#include "hd.h"
 
 #define COPPER_BARS_H 80
 #define MAX_SPRITES 256
@@ -49,7 +50,19 @@ static uint32_t _screen_palette[256];
 static uint32_t *_screen_buffer;
 /* HD rendering: 2 when the graphics are upscaled 2x with xBR (--filter=xbr), else 1.
  * All game coordinates stay in the original resolution and are multiplied by _hd here. */
-static int _hd = 1;
+static int _hd = 1; /* scale of the HD buffers: 1, 2 or 4 */
+static int _hd_mode = HD_MODE_OFF;
+static char _hd_pack_path[1024];
+static bool _hd_pack_available;
+static uint8_t *_screen_idx; /* the indexed frame of the last copy_bitmap */
+static uint32_t _palette_version;
+/* how the game built the level frame (hd_record_*), for the HD pack mode */
+static const uint8_t *_rec_background;
+static int _rec_background_w, _rec_background_h;
+#define MAX_TILE_RECS 2048
+static struct hd_tile_rec_t _rec_tiles[MAX_TILE_RECS];
+static int _rec_tiles_count;
+static bool _rec_fresh; /* set by hd_record_background, until the next copy_bitmap */
 static const char *_sd_scale_quality = "0"; /* SDL scale quality when HD is off */
 static uint32_t *_hd_buffer;
 /* the foreground tiles are copies of the background tiles under them: in HD they are taken
@@ -140,21 +153,31 @@ static void sdl2_set_screen_size(int w, int h, const char *caption, int scale, c
 	} else if (strcmp(filter, "linear") == 0) {
 		_sd_scale_quality = "1";
 		SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
-	} else if (strcmp(filter, "xbr") == 0) {
+	} else if (strcmp(filter, "xbr") == 0 || strcmp(filter, "xbr2") == 0) {
 		_hd = 2;
+		_hd_mode = HD_MODE_XBR2;
+		SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+	} else if (strcmp(filter, "xbr4") == 0) {
+		_hd = 4;
+		_hd_mode = HD_MODE_XBR4;
+		SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+	} else if (strcmp(filter, "hdpack") == 0) {
+		_hd = 4;
+		_hd_mode = _hd_pack_available ? HD_MODE_PACK : HD_MODE_XBR4;
 		SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
 	} else {
 		print_warning("Unhandled filter '%s'", filter);
 	}
 	const int window_w = w * scale;
 	const int window_h = h * scale;
-	const int flags = fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_RESIZABLE;
+	const int flags = (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_RESIZABLE) | SDL_WINDOW_ALLOW_HIGHDPI; /* port: Retina */
 	_window = SDL_CreateWindow(caption, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, window_w, window_h, flags);
 	_renderer = SDL_CreateRenderer(_window, -1, 0);
 	SDL_RenderSetLogicalSize(_renderer, w * _hd, h * _hd);
 	print_debug(DBG_SYSTEM, "set_screen_size %d,%d", _screen_w, _screen_h);
 	_screen_buffer = (uint32_t *)calloc(_screen_w * _screen_h, sizeof(uint32_t));
-	if (!_screen_buffer) {
+	_screen_idx = (uint8_t *)calloc(_screen_w * _screen_h, 1);
+	if (!_screen_buffer || !_screen_idx) {
 		print_error("Failed to allocate screen buffer");
 	}
 	static const uint32_t pfmt = SDL_PIXELFORMAT_RGB888;
@@ -193,9 +216,47 @@ static void create_screen_texture() {
 	}
 }
 
-static void sdl2_set_hd_mode(bool on) {
-	const int hd = on ? 2 : 1;
-	if (hd == _hd || !_renderer) {
+static int hd_scale_of(int mode) {
+	switch (mode) {
+	case HD_MODE_XBR2:
+		return 2;
+	case HD_MODE_XBR4:
+	case HD_MODE_PACK:
+		return 4;
+	}
+	return 1;
+}
+
+static void sdl2_set_hd_pack_path(const char *dir) {
+	snprintf(_hd_pack_path, sizeof(_hd_pack_path), "%s", dir);
+	_hd_pack_available = hd_pack_load(_hd_pack_path, 4);
+	if (_hd_pack_available) {
+		fprintf(stderr, "HD pack loaded from '%s'\n", dir);
+	}
+}
+
+static int sdl2_get_hd_modes() {
+	int modes = (1 << HD_MODE_OFF) | (1 << HD_MODE_XBR2) | (1 << HD_MODE_XBR4);
+	if (_hd_pack_available) {
+		modes |= 1 << HD_MODE_PACK;
+	}
+	return modes;
+}
+
+static void sdl2_set_hd_mode(int mode) {
+	if (mode < 0 || mode >= HD_MODE_COUNT || (sdl2_get_hd_modes() & (1 << mode)) == 0) {
+		mode = HD_MODE_OFF;
+	}
+	if (mode == _hd_mode || !_renderer) {
+		return;
+	}
+	_hd_mode = mode;
+	const int hd = hd_scale_of(mode);
+	if (hd == _hd) {
+		for (int i = 0; i < ARRAYSIZE(_spritesheets); ++i) {
+			setup_sheet(&_spritesheets[i]);
+		}
+		upload_screen();
 		return;
 	}
 	_hd = hd;
@@ -206,14 +267,43 @@ static void sdl2_set_hd_mode(bool on) {
 	upload_screen();
 }
 
-static bool sdl2_get_hd_mode() {
-	return _hd > 1;
+static int sdl2_get_hd_mode() {
+	return _hd_mode;
+}
+
+static void sdl2_hd_record_background(const uint8_t *bitmap, int w, int h) {
+	_rec_background = bitmap;
+	_rec_fresh = true;
+	_rec_background_w = w;
+	_rec_background_h = h;
+	_rec_tiles_count = 0;
+}
+
+static void sdl2_hd_record_tile(const uint8_t *tile4bpp, int x, int y, int cell) {
+	if (_rec_tiles_count < MAX_TILE_RECS) {
+		struct hd_tile_rec_t *t = &_rec_tiles[_rec_tiles_count++];
+		t->src = tile4bpp;
+		t->x = x;
+		t->y = y;
+		t->cell = cell;
+	}
+}
+
+static void sdl2_set_fullscreen(bool on) {
+	if (_window) {
+		SDL_SetWindowFullscreen(_window, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+	}
+}
+
+static bool sdl2_get_fullscreen() {
+	return _window && (SDL_GetWindowFlags(_window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
 }
 
 static const char *sdl2_get_pref_path() {
 	static char *path;
 	if (!path) {
-		path = SDL_GetPrefPath("Titus", "Prehistorik 2");
+		const char *test = getenv("BLUES_PREF_PATH"); /* tests: keep the player's settings untouched */
+		path = test ? SDL_strdup(test) : SDL_GetPrefPath("Titus", "Prehistorik 2");
 	}
 	return path;
 }
@@ -276,6 +366,7 @@ static void sdl2_set_screen_palette(const uint8_t *colors, int offset, int count
 			b = (b << shift) | (b >> (depth - shift));
 		}
 		_screen_palette[offset + i] = SDL_MapRGB(_fmt, r, g, b);
+		++_palette_version;
 		palette_colors[i].r = r;
 		palette_colors[i].g = g;
 		palette_colors[i].b = b;
@@ -317,7 +408,8 @@ static void build_hd_sheet(struct spritesheet_t *sheet) {
 		}
 	}
 	argb[sheet->color_key] = 0;
-	const int W = sheet->w * 2, H = sheet->h * 2;
+	const int S = _hd;
+	const int W = sheet->w * S, H = sheet->h * S;
 	uint32_t *pixels = (uint32_t *)calloc(W * H, sizeof(uint32_t));
 	int max_w = 0, max_h = 0;
 	for (int n = 0; n < sheet->count; ++n) {
@@ -327,7 +419,7 @@ static void build_hd_sheet(struct spritesheet_t *sheet) {
 	enum { PAD = 2 };
 	const int tw = max_w + 2 * PAD, th = max_h + 2 * PAD;
 	uint32_t *tmp = (uint32_t *)malloc(tw * th * sizeof(uint32_t));
-	uint32_t *tmp2 = (uint32_t *)malloc(tw * th * 4 * sizeof(uint32_t));
+	uint32_t *tmp2 = (uint32_t *)malloc(tw * th * S * S * sizeof(uint32_t));
 	if (!pixels || !tmp || !tmp2) {
 		print_error("Failed to allocate HD sprite buffers");
 	}
@@ -335,6 +427,12 @@ static void build_hd_sheet(struct spritesheet_t *sheet) {
 		const SDL_Rect *r = &sheet->r[n];
 		if (r->w <= 0 || r->h <= 0) {
 			continue;
+		}
+		if (_hd_mode == HD_MODE_PACK && !sheet->tiles) {
+			const uint8_t *idx = sheet->data + r->y * sheet->w + r->x;
+			if (hd_pack_lookup('s', idx, r->w, r->h, sheet->w, argb, sheet->color_key, pixels + r->y * S * W + r->x * S, W)) {
+				continue;
+			}
 		}
 		const int sw = r->w + 2 * PAD, sh = r->h + 2 * PAD;
 		memset(tmp, 0, sw * sh * sizeof(uint32_t));
@@ -356,9 +454,9 @@ static void build_hd_sheet(struct spritesheet_t *sheet) {
 				tmp[y * sw + x] = argb[src[sx]];
 			}
 		}
-		xbr2x(tmp, sw, sh, sw, tmp2, sw * 2);
-		for (int y = 0; y < r->h * 2; ++y) {
-			memcpy(pixels + (r->y * 2 + y) * W + r->x * 2, tmp2 + (y + 2 * PAD) * sw * 2 + 2 * PAD, r->w * 2 * sizeof(uint32_t));
+		hd_scale(tmp, sw, sh, sw, tmp2, sw * S, S);
+		for (int y = 0; y < r->h * S; ++y) {
+			memcpy(pixels + (r->y * S + y) * W + r->x * S, tmp2 + (y + S * PAD) * sw * S + S * PAD, r->w * S * sizeof(uint32_t));
 		}
 	}
 	free(tmp);
@@ -393,6 +491,7 @@ static void sdl2_set_palette_color(int i, const uint8_t *colors) {
 	int b = colors[2];
 	b = (b << 2) | (b >> 4);
 	_screen_palette[i] = SDL_MapRGB(_fmt, r, g, b);
+	++_palette_version;
 }
 
 static void render_frame();
@@ -456,6 +555,19 @@ static void sdl2_transition_screen(enum sys_transition_e type, bool open) {
 }
 
 static void sdl2_copy_bitmap(const uint8_t *p, int w, int h) {
+	if (!_rec_fresh) {
+		_rec_background = 0; /* not a level frame */
+	}
+	_rec_fresh = false;
+	if (w == _screen_w && h == _screen_h) {
+		memcpy(_screen_idx, p, w * h);
+	} else {
+		memset(_screen_idx, 0, _screen_w * _screen_h);
+		for (int j = 0; j < h; ++j) {
+			memcpy(_screen_idx + ((_screen_h - h) / 2 + j) * _screen_w + (_screen_w - w) / 2, p + j * w, w);
+		}
+		_rec_background = 0; /* not a level frame */
+	}
 	if (w != _screen_w || h != _screen_h) {
 		memset(_screen_buffer, 0, _screen_w * _screen_h * sizeof(uint32_t));
 		const int offset_x = (_screen_w - w) / 2;
@@ -488,12 +600,41 @@ static void sdl2_copy_bitmap(const uint8_t *p, int w, int h) {
 	upload_screen();
 }
 
+static void compose_pack_frame() {
+	struct hd_frame_t f;
+	f.w = _screen_w;
+	f.h = _screen_h;
+	f.scale = _hd;
+	f.idx = _screen_idx;
+	f.rgb = _screen_buffer;
+	f.pal = _screen_palette;
+	f.pal_version = _palette_version;
+	f.background = _rec_background;
+	f.bg_w = _rec_background_w;
+	f.bg_h = _rec_background_h;
+	f.tiles = (const struct hd_tile_rec_t *)_rec_tiles;
+	f.tiles_count = _rec_tiles_count;
+	f.dst = _hd_buffer;
+	hd_compose(&f);
+}
+
 static void upload_screen() {
 	if (!_screen_buffer) {
 		return;
 	}
+	static const char *dump_pictures = (const char *)-1;
+	if (dump_pictures == (const char *)-1) {
+		dump_pictures = getenv("BLUES_HD_DUMP_PICTURES"); /* tools/hdpack */
+	}
+	if (dump_pictures && !_rec_background && _copper_color_key == -1) {
+		hd_dump_picture(dump_pictures, _screen_idx, _screen_w, _screen_h, _screen_palette);
+	}
 	if (_hd > 1) {
-		xbr2x(_screen_buffer, _screen_w, _screen_h, _screen_w, _hd_buffer, _screen_w * 2);
+		if (_hd_mode == HD_MODE_PACK && hd_pack_loaded() && _copper_color_key == -1) {
+			compose_pack_frame();
+		} else {
+			hd_scale(_screen_buffer, _screen_w, _screen_h, _screen_w, _hd_buffer, _screen_w * _hd, _hd);
+		}
 		SDL_UpdateTexture(_texture, 0, _hd_buffer, _screen_w * _hd * sizeof(uint32_t));
 	} else {
 		SDL_UpdateTexture(_texture, 0, _screen_buffer, _screen_w * sizeof(uint32_t));
@@ -510,14 +651,15 @@ static void render_fg_overlay(const struct spritesheet_t *sheet) {
 			continue;
 		}
 		const SDL_Rect *r = &sheet->r[spr->num];
-		const int x0 = spr->x * 2, y0 = spr->y * 2;
-		for (int y = 0; y < r->h * 2; ++y) {
+		const int S = _hd;
+		const int x0 = spr->x * S, y0 = spr->y * S;
+		for (int y = 0; y < r->h * S; ++y) {
 			const int dy = y0 + y;
 			if (dy < 0 || dy >= H) {
 				continue;
 			}
-			const uint8_t *m = sheet->mask + (r->y * 2 + y) * sheet->w * 2 + r->x * 2;
-			for (int x = 0; x < r->w * 2; ++x) {
+			const uint8_t *m = sheet->mask + (r->y * S + y) * sheet->w * S + r->x * S;
+			for (int x = 0; x < r->w * S; ++x) {
 				const int dx = x0 + x;
 				if (dx < 0 || dx >= W || m[x] == 0) {
 					continue;
@@ -891,7 +1033,9 @@ static int handle_event(const SDL_Event *ev, bool *paused) {
 		switch (ev->window.event) {
 		case SDL_WINDOWEVENT_FOCUS_GAINED:
 		case SDL_WINDOWEVENT_FOCUS_LOST:
-			*paused = (ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST);
+			if (!getenv("BLUES_TEST_INPUT") && !getenv("BLUES_TEST_KEYS")) { /* tests run in the background */
+				*paused = (ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST);
+			}
 			break;
 		}
 		break;
@@ -1244,5 +1388,11 @@ struct sys_t g_sys = {
 	.print_log = print_log,
 	.set_hd_mode = sdl2_set_hd_mode,
 	.get_hd_mode = sdl2_get_hd_mode,
+	.get_hd_modes = sdl2_get_hd_modes,
+	.hd_record_background = sdl2_hd_record_background,
+	.hd_record_tile = sdl2_hd_record_tile,
+	.set_hd_pack_path = sdl2_set_hd_pack_path,
+	.set_fullscreen = sdl2_set_fullscreen,
+	.get_fullscreen = sdl2_get_fullscreen,
 	.get_pref_path = sdl2_get_pref_path,
 };

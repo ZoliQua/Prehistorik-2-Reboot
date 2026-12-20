@@ -44,7 +44,7 @@ struct monster_t {
 	int16_t y_velocity;
 	const uint8_t *anim;
 	uint8_t state;
-	int8_t energy;
+	uint8_t energy; /* original: 1020:8c48, unsigned (energy 150 on level 3) */
 	uint8_t hit_jump_counter;
 };
 
@@ -358,6 +358,9 @@ extern void	video_load_front_tiles();
 extern void	video_transition_close();
 extern void	video_transition_open();
 extern void	video_load_sprites();
+extern void	video_draw_tile_cell(const uint8_t *src, int x_offset, int y_offset, int cell);
+extern void	video_decode_planar(const uint8_t *src, uint8_t *dst, int dst_pitch, int w, int h, uint8_t transparent_color);
+extern void	level_hd_dump(const char *dir);
 extern void	video_set_sprite_pos_flags(int flag);
 extern void	video_draw_sprite(int num, int x, int y, int flag);
 extern void	video_put_pixel(int x, int y, uint8_t color);

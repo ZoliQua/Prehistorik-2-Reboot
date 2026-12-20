@@ -49,11 +49,11 @@ static void level_update_boss_gorilla_collide_proj(struct object_t *obj_player, 
 	if (!level_objects_collide(obj_player, obj)) {
 		return;
 	}
-	const int count = 4 - g_res.level.boss_speed;
-	if (g_vars.boss.change_counter < count) {
+	/* original: 1020:8206, 8 bit subtract, a result with the sign bit set is clamped to 0 */
+	const uint8_t count = 4 - g_res.level.boss_speed;
+	g_vars.boss.change_counter -= count;
+	if (g_vars.boss.change_counter & 0x80) {
 		g_vars.boss.change_counter = 0;
-	} else {
-		g_vars.boss.change_counter -= count;
 	}
 	if (g_options.cheats & CHEATS_NO_HIT) {
 		return;
