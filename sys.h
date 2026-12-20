@@ -91,6 +91,12 @@ struct sys_t {
 	/* optional (may be 0): directory of the HD pack (pack.txt), set before set_screen_size */
 	void	(*set_hd_pack_path)(const char *dir);
 	/* optional (may be 0): window settings */
+	/* key and button remapping (0 actions when the backend has none) */
+	int	(*input_actions)();
+	const char *(*input_action_name)(int action);
+	void	(*input_binding_text)(int action, char *key, int key_size, char *pad, int pad_size);
+	bool	(*input_capture)(int action); /* waits for a key or a button, false when cancelled (Esc) */
+	void	(*input_reset)();
 	void	(*set_fullscreen)(bool on);
 	bool	(*get_fullscreen)();
 	/* optional (may be 0): directory for the settings file, ends with '/'; storage_changed is

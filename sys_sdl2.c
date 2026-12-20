@@ -1,3 +1,4 @@
+#include <ctype.h>
 
 #include <SDL.h>
 #include "sys.h"
@@ -795,6 +796,197 @@ static void toggle_fullscreen() {
 	SDL_SetWindowFullscreen(_window, flags ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
 }
 
+/* --- remappable controls: one key and one controller button per action, kept in controls.cfg;
+ * the arrow keys, Space/Return and Esc always work, so the menus stay usable --- */
+
+enum {
+	ACTION_LEFT, ACTION_RIGHT, ACTION_UP, ACTION_DOWN, ACTION_FIRE, ACTION_JUMP, ACTION_LOOK, ACTION_PAUSE,
+	ACTION_COUNT
+};
+
+static const char *_action_names[ACTION_COUNT] = { "LEFT", "RIGHT", "UP", "DOWN", "FIRE", "JUMP", "LOOK", "PAUSE" };
+static const SDL_Scancode _default_keys[ACTION_COUNT] = {
+	SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN,
+	SDL_SCANCODE_SPACE, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_KP_5, SDL_SCANCODE_P
+};
+static const int _default_buttons[ACTION_COUNT] = {
+	SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
+	SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_START
+};
+static SDL_Scancode _keys[ACTION_COUNT];
+static int _buttons[ACTION_COUNT];
+static bool _bindings_loaded;
+static const char *sdl2_get_pref_path();
+
+static FILE *controls_open(const char *mode) {
+	const char *dir = sdl2_get_pref_path();
+	if (!dir) {
+		return 0;
+	}
+	char path[1024];
+	snprintf(path, sizeof(path), "%scontrols.cfg", dir);
+	return fopen(path, mode);
+}
+
+static void bindings_load() {
+	_bindings_loaded = true;
+	memcpy(_keys, _default_keys, sizeof(_keys));
+	memcpy(_buttons, _default_buttons, sizeof(_buttons));
+	FILE *fp = controls_open("r");
+	if (!fp) {
+		return;
+	}
+	char line[128], kind[8], name[16];
+	int value;
+	while (fgets(line, sizeof(line), fp)) {
+		if (sscanf(line, "%7s %15s %d", kind, name, &value) != 3) {
+			continue;
+		}
+		for (int i = 0; i < ACTION_COUNT; ++i) {
+			if (strcmp(name, _action_names[i]) != 0) {
+				continue;
+			}
+			if (!strcmp(kind, "key") && value >= 0 && value < SDL_NUM_SCANCODES) {
+				_keys[i] = (SDL_Scancode)value;
+			} else if (!strcmp(kind, "pad") && value >= -1 && value < SDL_CONTROLLER_BUTTON_MAX) {
+				_buttons[i] = value;
+			}
+		}
+	}
+	fclose(fp);
+}
+
+static void bindings_save() {
+	FILE *fp = controls_open("w");
+	if (!fp) {
+		return;
+	}
+	for (int i = 0; i < ACTION_COUNT; ++i) {
+		fprintf(fp, "key %s %d\npad %s %d\n", _action_names[i], _keys[i], _action_names[i], _buttons[i]);
+	}
+	fclose(fp);
+}
+
+static void apply_action(int action, bool pressed, struct input_t *input, bool *paused) {
+	static const uint8_t dirs[4] = { INPUT_DIRECTION_LEFT, INPUT_DIRECTION_RIGHT, INPUT_DIRECTION_UP, INPUT_DIRECTION_DOWN };
+	switch (action) {
+	case ACTION_LEFT: case ACTION_RIGHT: case ACTION_UP: case ACTION_DOWN:
+		if (pressed) {
+			input->direction |= dirs[action];
+		} else {
+			input->direction &= ~dirs[action];
+		}
+		break;
+	case ACTION_FIRE:
+		input->space = pressed;
+		break;
+	case ACTION_JUMP:
+		input->jump = pressed;
+		break;
+	case ACTION_LOOK:
+		input->look = pressed;
+		break;
+	case ACTION_PAUSE:
+		if (!pressed) {
+			*paused = !*paused;
+		}
+		break;
+	}
+}
+
+/* returns true when the key is bound to an action */
+static bool bound_key(SDL_Scancode code, bool pressed, struct input_t *input, bool *paused) {
+	if (!_bindings_loaded) {
+		bindings_load();
+	}
+	bool found = false;
+	for (int i = 0; i < ACTION_COUNT; ++i) {
+		if (_keys[i] == code) {
+			apply_action(i, pressed, input, paused);
+			found = true;
+		}
+	}
+	return found;
+}
+
+static int sdl2_input_actions() {
+	return ACTION_COUNT;
+}
+
+static const char *sdl2_input_action_name(int action) {
+	return (action >= 0 && action < ACTION_COUNT) ? _action_names[action] : "";
+}
+
+static void upper_name(const char *src, char *dst, int size) {
+	int i = 0;
+	for (; src && src[i] && i < size - 1; ++i) {
+		dst[i] = toupper((unsigned char)src[i]);
+	}
+	dst[i] = 0;
+}
+
+static void sdl2_input_binding_text(int action, char *key, int key_size, char *pad, int pad_size) {
+	if (!_bindings_loaded) {
+		bindings_load();
+	}
+	upper_name((action >= 0 && action < ACTION_COUNT && _keys[action]) ? SDL_GetScancodeName(_keys[action]) : "-", key, key_size);
+	const int b = (action >= 0 && action < ACTION_COUNT) ? _buttons[action] : -1;
+	upper_name(b >= 0 ? SDL_GameControllerGetStringForButton((SDL_GameControllerButton)b) : "-", pad, pad_size);
+}
+
+static bool sdl2_input_capture(int action) {
+	if (action < 0 || action >= ACTION_COUNT) {
+		return false;
+	}
+	if (!_bindings_loaded) {
+		bindings_load();
+	}
+	SDL_Event ev;
+	while (SDL_PollEvent(&ev)) { /* drop the key that opened the prompt */
+	}
+	if (getenv("BLUES_TEST_CAPTURE")) { /* testing: the named key is "pressed" */
+		memset(&ev, 0, sizeof(ev));
+		ev.type = SDL_KEYDOWN;
+		ev.key.keysym.scancode = SDL_GetScancodeFromName(getenv("BLUES_TEST_CAPTURE"));
+		SDL_PushEvent(&ev);
+	}
+	for (;;) {
+		while (SDL_PollEvent(&ev)) {
+			if (ev.type == SDL_QUIT) {
+				g_sys.input.quit = true;
+				return false;
+			}
+			if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
+				if (ev.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+					return false;
+				}
+				_keys[action] = ev.key.keysym.scancode;
+				bindings_save();
+				return true;
+			}
+			if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+				if (!_controller) {
+					continue;
+				}
+				_buttons[action] = ev.cbutton.button;
+				bindings_save();
+				return true;
+			}
+			if (ev.type == SDL_CONTROLLERDEVICEADDED && !_controller) {
+				_controller = SDL_GameControllerOpen(ev.cdevice.which);
+			}
+		}
+		SDL_Delay(10);
+	}
+}
+
+static void sdl2_input_reset() {
+	memcpy(_keys, _default_keys, sizeof(_keys));
+	memcpy(_buttons, _default_buttons, sizeof(_buttons));
+	_bindings_loaded = true;
+	bindings_save();
+}
+
 static void handle_keyevent(const SDL_Keysym *keysym, bool keydown, bool repeat, struct input_t *input, bool *paused) {
 	if (keydown && !repeat) {
 		const bool alt_enter = (keysym->sym == SDLK_RETURN) && (keysym->mod & KMOD_ALT) != 0;
@@ -808,6 +1000,9 @@ static void handle_keyevent(const SDL_Keysym *keysym, bool keydown, bool repeat,
 		} else if (keysym->sym >= SDLK_a && keysym->sym <= SDLK_f) {
 			input->hex = 'A' + (keysym->sym - SDLK_a);
 		}
+	}
+	if (!(keydown && repeat) && bound_key(keysym->scancode, keydown, input, paused)) {
+		return;
 	}
 	switch (keysym->sym) {
 	case SDLK_LEFT:
@@ -842,7 +1037,6 @@ static void handle_keyevent(const SDL_Keysym *keysym, bool keydown, bool repeat,
 	case SDLK_SPACE:
 		input->space = keydown;
 		break;
-	case SDLK_LSHIFT:
 	case SDLK_RSHIFT:
 		input->jump = keydown;
 		break;
@@ -868,14 +1062,6 @@ static void handle_keyevent(const SDL_Keysym *keysym, bool keydown, bool repeat,
 			input->hex = 0x7F;
 		}
 		break;
-	case SDLK_p:
-		if (!keydown) {
-			*paused = !*paused;
-		}
-		break;
-	case SDLK_KP_5: /* original: second fire button, look ahead */
-		input->look = keydown;
-		break;
 	case SDLK_F1:
 		input->f1 = keydown;
 		break;
@@ -900,7 +1086,7 @@ static void handle_keyevent(const SDL_Keysym *keysym, bool keydown, bool repeat,
 }
 
 static void handle_controlleraxis(int axis, int value, struct input_t *input) {
-	static const int THRESHOLD = 3200;
+	static const int THRESHOLD = 12000; /* port: a dead zone that worn sticks do not cross */
 	switch (axis) {
 	case SDL_CONTROLLER_AXIS_LEFTX:
 	case SDL_CONTROLLER_AXIS_RIGHTX:
@@ -932,18 +1118,24 @@ static void handle_controlleraxis(int axis, int value, struct input_t *input) {
 }
 
 static void handle_controllerbutton(int button, bool pressed, struct input_t *input, bool *paused) {
-	switch (button) {
-	case SDL_CONTROLLER_BUTTON_A:
-		input->space = pressed;
-		break;
-	case SDL_CONTROLLER_BUTTON_B:
-		input->jump = pressed;
-		break;
-	case SDL_CONTROLLER_BUTTON_START:
-		if (!pressed) {
-			*paused = !*paused;
+	if (!_bindings_loaded) {
+		bindings_load();
+	}
+	bool found = false;
+	for (int i = 0; i < ACTION_COUNT; ++i) {
+		if (_buttons[i] == button) {
+			apply_action(i, pressed, input, paused);
+			found = true;
 		}
-		break;
+	}
+	if (button == SDL_CONTROLLER_BUTTON_BACK) { /* port: Back/Select leaves the screen, like Esc */
+		input->escape = pressed;
+		return;
+	}
+	if (found) {
+		return;
+	}
+	switch (button) { /* the d-pad always moves, so the menus stay usable */
 	case SDL_CONTROLLER_BUTTON_DPAD_UP:
 		if (pressed) {
 			input->direction |= INPUT_DIRECTION_UP;
@@ -1392,6 +1584,11 @@ struct sys_t g_sys = {
 	.hd_record_background = sdl2_hd_record_background,
 	.hd_record_tile = sdl2_hd_record_tile,
 	.set_hd_pack_path = sdl2_set_hd_pack_path,
+	.input_actions = sdl2_input_actions,
+	.input_action_name = sdl2_input_action_name,
+	.input_binding_text = sdl2_input_binding_text,
+	.input_capture = sdl2_input_capture,
+	.input_reset = sdl2_input_reset,
 	.set_fullscreen = sdl2_set_fullscreen,
 	.get_fullscreen = sdl2_get_fullscreen,
 	.get_pref_path = sdl2_get_pref_path,

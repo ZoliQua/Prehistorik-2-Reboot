@@ -418,8 +418,77 @@ enum {
 	SETTING_HD,
 	SETTING_IMMORTAL,
 	SETTING_FULLSCREEN,
+	SETTING_CONTROLS,
 	SETTING_COUNT
 };
+
+/* the font has letters, digits and the dash: anything else becomes a space */
+static void font_safe(char *s) {
+	for (; *s; ++s) {
+		if (!((*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') || *s == '-')) {
+			*s = ' ';
+		}
+	}
+}
+
+/* CONTROLS: one page per action (left/right), fire to set its key or controller button */
+static void do_controls_screen() {
+	const int count = g_sys.input_actions ? g_sys.input_actions() : 0;
+	if (count <= 0) {
+		return;
+	}
+	int num = 0; /* count: RESET */
+	bool waiting = false;
+	for (;;) {
+		memcpy(_option_bitmap, _option_background, sizeof(_option_bitmap));
+		draw_text_centered(_option_bitmap, 102, "CONTROLS", &_menu2_yellow);
+		char line[32];
+		if (num < count) {
+			snprintf(line, sizeof(line), "- %s -", g_sys.input_action_name(num));
+			draw_text_centered(_option_bitmap, 124, line, &_menu2_yellow);
+			if (waiting) {
+				draw_text_centered(_option_bitmap, 146, "PRESS A KEY", &_menu2_white);
+				draw_text_centered(_option_bitmap, 162, "OR A BUTTON", &_menu2_white);
+			} else {
+				char key[16], pad[16];
+				g_sys.input_binding_text(num, key, sizeof(key), pad, sizeof(pad));
+				snprintf(line, sizeof(line), "KEY %.12s", key);
+				font_safe(line);
+				draw_text_centered(_option_bitmap, 146, line, &_menu2_white);
+				snprintf(line, sizeof(line), "PAD %.12s", pad);
+				font_safe(line);
+				draw_text_centered(_option_bitmap, 162, line, &_menu2_white);
+			}
+		} else {
+			draw_text_centered(_option_bitmap, 124, "- DEFAULTS -", &_menu2_yellow);
+			draw_text_centered(_option_bitmap, 146, "FIRE TO RESET", &_menu2_white);
+		}
+		option_screen_present(false);
+		if (waiting) {
+			g_sys.input_capture(num);
+			waiting = false;
+			g_sys.input.space = g_sys.input.jump = false;
+			g_sys.input.direction = 0;
+			continue;
+		}
+		const int keys = option_screen_wait_key();
+		if (keys & OPT_KEY_BACK) {
+			break;
+		}
+		if (keys & OPT_KEY_FIRE) {
+			if (num < count) {
+				waiting = true;
+			} else {
+				g_sys.input_reset();
+			}
+		} else if (keys & (OPT_KEY_LEFT | OPT_KEY_UP)) {
+			num = (num + count) % (count + 1);
+		} else if (keys & (OPT_KEY_RIGHT | OPT_KEY_DOWN)) {
+			num = (num + 1) % (count + 1);
+		}
+	}
+	g_sys.input.escape = false;
+}
 
 void do_settings_screen() {
 	if (!option_screen_open()) {
@@ -442,8 +511,11 @@ void do_settings_screen() {
 			case SETTING_FULLSCREEN:
 				snprintf(line, sizeof(line), "FULLSCREEN %-4s", !g_sys.set_fullscreen ? "-" : (_settings.fullscreen ? "ON" : "OFF"));
 				break;
+			case SETTING_CONTROLS:
+				snprintf(line, sizeof(line), "CONTROLS   %-4s", (g_sys.input_actions && g_sys.input_actions() > 0) ? "SET" : "-");
+				break;
 			}
-			draw_text_centered(_option_bitmap, 124 + i * 16, line, row == i ? &_menu2_yellow : &_menu2_white);
+			draw_text_centered(_option_bitmap, 120 + i * 15, line, row == i ? &_menu2_yellow : &_menu2_white);
 		}
 		option_screen_present(first);
 		first = false;
@@ -469,6 +541,11 @@ void do_settings_screen() {
 			case SETTING_FULLSCREEN:
 				if (g_sys.set_fullscreen) {
 					_settings.fullscreen = !_settings.fullscreen;
+				}
+				break;
+			case SETTING_CONTROLS:
+				if (keys & OPT_KEY_FIRE) {
+					do_controls_screen();
 				}
 				break;
 			}
