@@ -4,6 +4,7 @@
 #include "resource.h"
 #include "sys.h"
 #include "util.h"
+#include "menu_ext.h"
 
 struct vars_t g_vars;
 
@@ -164,13 +165,13 @@ static int _dac_fade_count = 256; /* cs:9153 */
 static const uint8_t *_screen_bitmap;
 static int _screen_bitmap_w, _screen_bitmap_h;
 
-static void set_screen_bitmap(const uint8_t *p, int w, int h) {
+void set_screen_bitmap(const uint8_t *p, int w, int h) {
 	_screen_bitmap = p;
 	_screen_bitmap_w = w;
 	_screen_bitmap_h = h;
 }
 
-static void present_screen() {
+void present_screen() {
 	g_sys.set_screen_palette(_dac, 0, 256, 6);
 	if (_screen_bitmap) {
 		g_sys.copy_bitmap(_screen_bitmap, _screen_bitmap_w, _screen_bitmap_h);
@@ -185,7 +186,7 @@ static void set_dac_palette(const uint8_t *pal, int count) { /* int 10h AX=1012h
 	memcpy(_dac, pal, count * 3);
 }
 
-static void fade_in_dac(const uint8_t *target, int count) {
+void fade_in_dac(const uint8_t *target, int count) {
 	_dac_fade_count = count;
 	memset(_dac, 0, sizeof(_dac));
 	present_screen();
@@ -210,7 +211,7 @@ static void fade_in_dac(const uint8_t *target, int count) {
 	present_screen();
 }
 
-static void fade_out_dac() {
+void fade_out_dac() {
 	bool changed;
 	do {
 		changed = false;
@@ -904,341 +905,6 @@ static void do_map_screen() {
 	fade_out_dac();
 	set_screen_bitmap(0, 0, 0);
 	g_sys.input.space = false;
-}
-
-/*
- * Port additions to the title menu: 3-LEVEL SELECT and 4-SETTINGS.
- *
- * The texts use the game's own 16x11 glyphs: the letters are the sprites 241..266 (the font of
- * "LEVEL COMPLETED"), the digits are in ALLFONTS.SQZ at 0x1C70 (the font of the level tally).
- * Both are 4 planes of 2 bytes x 11 lines; colour 6 is the outline, 13/2 the edge, 15/7 the fill.
- */
-
-#define GLYPH_W 16
-#define GLYPH_H 11
-#define GLYPH_SIZE (2 * GLYPH_H * 4)
-
-struct text_style_t {
-	uint8_t outline, edge, fill;
-};
-
-/* MENU.SQZ (256 colours): the colours of the menu words and of the digits */
-static const struct text_style_t _menu_words = { 0, 56, 7 };
-static const struct text_style_t _menu_digits = { 0, 47, 33 };
-/* MENU2.SQZ (16 colours, the game palette) */
-static const struct text_style_t _menu2_yellow = { 6, 3, 7 };
-static const struct text_style_t _menu2_white = { 6, 13, 15 };
-
-static const uint8_t *glyph_data(char c) {
-	if (c >= '0' && c <= '9') {
-		const int offset = 0x1C70 + (c - '0') * GLYPH_SIZE;
-		return (g_res.allfonts && offset + GLYPH_SIZE <= g_res.allfontslen) ? g_res.allfonts + offset : 0;
-	}
-	if (c >= 'A' && c <= 'Z' && g_res.sprites) {
-		static int letters_offset = -1;
-		if (letters_offset < 0) { /* same size computation as video_load_sprites */
-			int offset = 0;
-			for (int i = 0; i < 241; ++i) {
-				uint8_t value = spr_size_tbl[i * 2];
-				value = (value >> 3) | ((value & 7) << 5);
-				if ((value & 0xE0) != 0) {
-					value &= ~0xE0;
-					++value;
-				}
-				offset += spr_size_tbl[i * 2 + 1] * value * 4;
-			}
-			letters_offset = offset;
-		}
-		return g_res.sprites + letters_offset + (c - 'A') * GLYPH_SIZE;
-	}
-	return 0;
-}
-
-static void draw_glyph(uint8_t *dst, int x0, int y0, char c, const struct text_style_t *style) {
-	if (c == '-') { /* no dash glyph: a bar like the one of the menu picture */
-		for (int y = 3; y <= 7; ++y) {
-			for (int x = 2; x <= 13; ++x) {
-				uint8_t color = style->fill;
-				if (y == 3 || y == 7 || x == 2 || x == 13) {
-					color = style->outline;
-				} else if (y == 6 || x == 12) {
-					color = style->edge;
-				}
-				dst[(y0 + y) * 320 + x0 + x] = color;
-			}
-		}
-		return;
-	}
-	const uint8_t *src = glyph_data(c);
-	if (!src) {
-		return;
-	}
-	for (int y = 0; y < GLYPH_H; ++y) {
-		for (int x = 0; x < GLYPH_W; ++x) {
-			const int offset = y * 2 + (x >> 3);
-			const uint8_t mask = 0x80 >> (x & 7);
-			int color = 0;
-			for (int b = 0; b < 4; ++b) {
-				if (src[b * 2 * GLYPH_H + offset] & mask) {
-					color |= 1 << b;
-				}
-			}
-			if (color == 0) {
-				continue;
-			}
-			uint8_t out = color;
-			if (color == 6) {
-				out = style->outline;
-			} else if (color == 13 || color == 2) {
-				out = style->edge;
-			} else if (color == 15 || color == 7) {
-				out = style->fill;
-			}
-			const int dx = x0 + x, dy = y0 + y;
-			if (dx >= 0 && dx < 320 && dy >= 0 && dy < 200) {
-				dst[dy * 320 + dx] = out;
-			}
-		}
-	}
-}
-
-/* digits and letters can have their own style, like the menu picture */
-static void draw_text(uint8_t *dst, int x, int y, const char *s, const struct text_style_t *words, const struct text_style_t *digits) {
-	for (; *s; ++s, x += GLYPH_W) {
-		if (*s != ' ') {
-			draw_glyph(dst, x, y, *s, (*s >= '0' && *s <= '9') ? digits : words);
-		}
-	}
-}
-
-static void draw_text_centered(uint8_t *dst, int y, const char *s, const struct text_style_t *style) {
-	draw_text(dst, (320 - (int)strlen(s) * GLYPH_W) / 2, y, s, style, style);
-}
-
-/* the two new lines, below the two of the picture (1020:8e45 draws nothing, they are in MENU.SQZ) */
-static void menu_draw_extra_lines(uint8_t *bitmap) {
-	draw_text(bitmap, 50, 155, "3-LEVEL SELECT", &_menu_words, &_menu_digits);
-	draw_text(bitmap, 50, 170, "4-SETTINGS", &_menu_words, &_menu_digits);
-	/* the digits of the picture are white with the dash in the word colours */
-	draw_glyph(bitmap, 50, 155, '3', &_menu_digits);
-	draw_glyph(bitmap, 50, 170, '4', &_menu_digits);
-}
-
-/* --- settings, saved in the preferences directory --- */
-
-static struct {
-	bool loaded;
-	bool hd;
-	bool immortal;
-	uint32_t base_cheats; /* the command line cheats */
-} _settings;
-
-#define IMMORTAL_CHEATS (CHEATS_NO_HIT | CHEATS_UNLIMITED_LIFES | CHEATS_UNLIMITED_ENERGY)
-
-static void settings_apply() {
-	g_options.cheats = _settings.base_cheats | (_settings.immortal ? IMMORTAL_CHEATS : 0);
-	if (g_sys.set_hd_mode) {
-		g_sys.set_hd_mode(_settings.hd);
-	}
-}
-
-static FILE *settings_open(const char *mode) {
-	if (!g_sys.get_pref_path || !g_sys.get_pref_path()) {
-		return 0;
-	}
-	char path[1024];
-	snprintf(path, sizeof(path), "%ssettings.cfg", g_sys.get_pref_path());
-	return fopen(path, mode);
-}
-
-static void settings_load() {
-	_settings.base_cheats = g_options.cheats;
-	_settings.hd = g_sys.get_hd_mode ? g_sys.get_hd_mode() : false;
-	_settings.immortal = false;
-	FILE *fp = settings_open("r");
-	if (fp) {
-		char line[64];
-		while (fgets(line, sizeof(line), fp)) {
-			int value;
-			if (sscanf(line, "hd=%d", &value) == 1) {
-				_settings.hd = value != 0;
-			} else if (sscanf(line, "immortal=%d", &value) == 1) {
-				_settings.immortal = value != 0;
-			}
-		}
-		fclose(fp);
-		settings_apply();
-	}
-	_settings.loaded = true;
-}
-
-static void settings_save() {
-	FILE *fp = settings_open("w");
-	if (fp) {
-		fprintf(fp, "hd=%d\nimmortal=%d\n", _settings.hd ? 1 : 0, _settings.immortal ? 1 : 0);
-		fclose(fp);
-		if (g_sys.storage_changed) {
-			g_sys.storage_changed();
-		}
-	}
-}
-
-/* --- the two screens, drawn over MENU2.SQZ (the title picture without the texts) --- */
-
-static uint8_t _option_bitmap[320 * 200];
-static uint8_t _option_background[320 * 200];
-static uint8_t _option_palette[16 * 3];
-
-static bool option_screen_open() {
-	uint8_t *data = load_file("MENU2.SQZ");
-	if (!data) {
-		return false;
-	}
-	for (int y = 0; y < 200; ++y) { /* 4 planes of 320x200 */
-		for (int x = 0; x < 320; ++x) {
-			const int offset = y * 40 + (x >> 3);
-			const uint8_t mask = 0x80 >> (x & 7);
-			uint8_t color = 0;
-			for (int b = 0; b < 4; ++b) {
-				if (data[b * 8000 + offset] & mask) {
-					color |= 1 << b;
-				}
-			}
-			_option_background[y * 320 + x] = color;
-		}
-	}
-	memcpy(_option_palette, data + 32000, sizeof(_option_palette));
-	free(data);
-	return true;
-}
-
-/* edge triggered keys of the option screens */
-enum {
-	OPT_KEY_UP = 1, OPT_KEY_DOWN = 2, OPT_KEY_LEFT = 4, OPT_KEY_RIGHT = 8, OPT_KEY_FIRE = 16, OPT_KEY_BACK = 32
-};
-
-static int option_screen_wait_key() {
-	static int prev;
-	while (!g_sys.input.quit) {
-		g_sys.process_events();
-		int keys = 0;
-		if (g_sys.input.direction & INPUT_DIRECTION_UP) keys |= OPT_KEY_UP;
-		if (g_sys.input.direction & INPUT_DIRECTION_DOWN) keys |= OPT_KEY_DOWN;
-		if (g_sys.input.direction & INPUT_DIRECTION_LEFT) keys |= OPT_KEY_LEFT;
-		if (g_sys.input.direction & INPUT_DIRECTION_RIGHT) keys |= OPT_KEY_RIGHT;
-		if (g_sys.input.space || g_sys.input.jump) keys |= OPT_KEY_FIRE;
-		if (g_sys.input.escape) {
-			g_sys.input.escape = false;
-			keys |= OPT_KEY_BACK;
-		}
-		const int pressed = keys & ~prev;
-		prev = keys & ~OPT_KEY_BACK;
-		if (pressed) {
-			return pressed;
-		}
-		g_sys.sleep(10);
-	}
-	return OPT_KEY_BACK;
-}
-
-static void option_screen_present(bool fade_in) {
-	set_screen_bitmap(_option_bitmap, 320, 200);
-	if (fade_in) {
-		uint8_t palette[256 * 3];
-		memset(palette, 0, sizeof(palette));
-		memcpy(palette, _option_palette, sizeof(_option_palette));
-		fade_in_dac(palette, 16);
-	} else {
-		present_screen();
-	}
-}
-
-static void option_screen_close() {
-	fade_out_dac();
-	set_screen_bitmap(0, 0, 0);
-	g_sys.input.space = g_sys.input.jump = false;
-}
-
-#define LEVEL_SELECT_COUNT 16
-
-static void level_select_name(int num, char *buf, int size) {
-	if (num < 10) {
-		snprintf(buf, size, "LEVEL %d", num + 1);
-	} else {
-		snprintf(buf, size, "SECRET %d", num - 9);
-	}
-}
-
-/* returns the selected level (0..15) or -1 */
-static int do_level_select_screen() {
-	if (!option_screen_open()) {
-		return -1;
-	}
-	int num = 0;
-	bool first = true;
-	for (;;) {
-		memcpy(_option_bitmap, _option_background, sizeof(_option_bitmap));
-		draw_text_centered(_option_bitmap, 104, "LEVEL SELECT", &_menu2_yellow);
-		char name[16];
-		level_select_name(num, name, sizeof(name));
-		char line[32];
-		snprintf(line, sizeof(line), "- %-8s -", name);
-		draw_text_centered(_option_bitmap, 134, line, &_menu2_white);
-		option_screen_present(first);
-		first = false;
-		const int keys = option_screen_wait_key();
-		if (keys & OPT_KEY_BACK) {
-			num = -1;
-			break;
-		}
-		if (keys & OPT_KEY_FIRE) {
-			break;
-		}
-		if (keys & (OPT_KEY_LEFT | OPT_KEY_UP)) {
-			num = (num + LEVEL_SELECT_COUNT - 1) % LEVEL_SELECT_COUNT;
-		} else if (keys & (OPT_KEY_RIGHT | OPT_KEY_DOWN)) {
-			num = (num + 1) % LEVEL_SELECT_COUNT;
-		}
-	}
-	option_screen_close();
-	return num;
-}
-
-static void do_settings_screen() {
-	if (!option_screen_open()) {
-		return;
-	}
-	int row = 0;
-	bool first = true;
-	for (;;) {
-		memcpy(_option_bitmap, _option_background, sizeof(_option_bitmap));
-		draw_text_centered(_option_bitmap, 104, "SETTINGS", &_menu2_yellow);
-		char line[32];
-		snprintf(line, sizeof(line), "HD MODE   %s", !g_sys.set_hd_mode ? " - " : (_settings.hd ? "ON " : "OFF"));
-		draw_text_centered(_option_bitmap, 130, line, row == 0 ? &_menu2_yellow : &_menu2_white);
-		snprintf(line, sizeof(line), "IMMORTAL  %s", _settings.immortal ? "ON " : "OFF");
-		draw_text_centered(_option_bitmap, 148, line, row == 1 ? &_menu2_yellow : &_menu2_white);
-		option_screen_present(first);
-		first = false;
-		const int keys = option_screen_wait_key();
-		if (keys & OPT_KEY_BACK) {
-			break;
-		}
-		if (keys & (OPT_KEY_UP | OPT_KEY_DOWN)) {
-			row ^= 1;
-		} else if (keys & (OPT_KEY_FIRE | OPT_KEY_LEFT | OPT_KEY_RIGHT)) {
-			if (row == 0) {
-				if (g_sys.set_hd_mode) {
-					_settings.hd = !_settings.hd;
-				}
-			} else {
-				_settings.immortal = !_settings.immortal;
-			}
-			settings_apply();
-			settings_save();
-		}
-	}
-	option_screen_close();
 }
 
 enum {

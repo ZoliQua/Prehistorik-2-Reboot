@@ -4,9 +4,21 @@ SDL_LIBS   := `sdl2-config --libs`
 
 MODPLUG_LIBS ?= -lmodplug
 
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+# Homebrew headers and libraries (SDL2, libmodplug)
+CPPFLAGS += -I/opt/homebrew/include
+LDFLAGS += -L/opt/homebrew/lib
+CFLAGS ?= -O2
+endif
+
+# macOS has no objcopy: the hidden symbols stay local to each game_*.o anyway
+OBJCOPY := $(shell command -v objcopy 2>/dev/null)
+LOCALIZE = $(if $(OBJCOPY),$(OBJCOPY) --localize-hidden $@,@true)
+
 BB := decode.c game.c level.c objects.c resource.c screen.c sound.c staticres.c tiles.c unpack.c
 JA := game.c level.c resource.c screen.c sound.c staticres.c unpack.c
-P2 := bosses.c game.c level.c monsters.c resource.c screen.c sound.c staticres.c unpack.c
+P2 := bosses.c game.c level.c menu_ext.c monsters.c resource.c screen.c sound.c staticres.c unpack.c
 
 BB_SRCS := $(foreach f,$(BB),bb/$f)
 JA_SRCS := $(foreach f,$(JA),ja/$f)
@@ -24,24 +36,34 @@ game_bb.o: CPPFLAGS += -fvisibility=hidden
 
 game_bb.o: $(BB_SRCS:.c=.o)
 	ld -r -o $@ $^
-	objcopy --localize-hidden $@
+	$(LOCALIZE)
 
 game_ja.o: CPPFLAGS += -fvisibility=hidden
 
 game_ja.o: $(JA_SRCS:.c=.o)
 	ld -r -o $@ $^
-	objcopy --localize-hidden $@
+	$(LOCALIZE)
 
 game_p2.o: CPPFLAGS += -fvisibility=hidden
 
 game_p2.o: $(P2_SRCS:.c=.o)
 	ld -r -o $@ $^
-	objcopy --localize-hidden $@
+	$(LOCALIZE)
 
-blues: main.o mixer.o sys_sdl2.o util.o game_bb.o game_ja.o game_p2.o
+blues: main.o mixer.o sys_sdl2.o util.o xbr.o game_bb.o game_ja.o game_p2.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(SDL_LIBS) $(MODPLUG_LIBS)
+
+# the macOS application bundle (APP=path/to/Prehistorik 2.app)
+APP ?= ../Prehistorik 2.app
+app: blues
+	./mac/bundle.sh "$(APP)"
+
+web:
+	./web/build.sh
 
 clean:
 	rm -f $(OBJS) $(DEPS) *.o *.d
+
+.PHONY: app web clean
 
 -include $(DEPS)

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Prehistorik 2 · web</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <span class="brand">PRE<b>2</b> <small>web port · blues motor</small></span>
+  <label>Szűrő
+    <select id="opt-filter">
+      <option value="xbr">HD (xBR)</option>
+      <option value="xbr-crt">HD + scanline</option>
+      <option value="sharp">Éles pixel</option>
+      <option value="nearest">Nyers pixel</option>
+    </select>
+  </label>
+  <label>Képarány
+    <select id="opt-aspect">
+      <option value="4:3">4:3 (eredeti CRT)</option>
+      <option value="1:1">Négyzetes pixel</option>
+    </select>
+  </label>
+  <label>Szélesség
+    <select id="opt-width">
+      <option value="320">320 (eredeti)</option>
+      <option value="400">400 (széles)</option>
+      <option value="432">432 (16:9)</option>
+    </select>
+  </label>
+  <label class="chk"><input type="checkbox" id="opt-jump"> Külön ugrógomb (Shift)</label>
+  <button id="btn-fullscreen" title="Teljes képernyő (Alt+Enter)">⛶</button>
+</header>
+
+<main id="stage">
+  <canvas id="screen" tabindex="0"></canvas>
+
+  <div id="overlay">
+    <div id="loading">Motor betöltése…</div>
+
+    <section id="panel-import" hidden>
+      <h1>Prehistorik 2</h1>
+      <p>A játékhoz a saját, DOS-os Prehistorik 2 fájljaid kellenek (<code>*.SQZ</code>, <code>*.TRK</code>).
+         Húzd ide a játék mappáját, vagy válaszd ki. A fájlok csak a böngésződben maradnak, nem töltődnek fel sehova.</p>
+      <div class="pickers">
+        <label class="btn">Mappa kiválasztása<input type="file" id="pick-folder" webkitdirectory multiple hidden></label>
+        <label class="btn ghost">Fájlok kiválasztása<input type="file" id="pick-files" multiple accept=".sqz,.trk,.SQZ,.TRK" hidden></label>
+      </div>
+    </section>
+
+    <section id="panel-ready" hidden>
+      <h1>Prehistorik 2</h1>
+      <button id="start" class="btn big">▶ Indítás</button>
+      <table class="keys">
+        <tr><td>← →</td><td>mozgás</td></tr>
+        <tr><td>↑</td><td>ugrás (vagy Shift, ha be van kapcsolva)</td></tr>
+        <tr><td>↓</td><td>guggolás / lefelé</td></tr>
+        <tr><td>Szóköz / Ctrl</td><td>ütés, választás</td></tr>
+        <tr><td>0–9, A–F</td><td>jelszó beírása</td></tr>
+        <tr><td>Num 5</td><td>előrenézés (eredetileg 2. tűzgomb)</td></tr>
+        <tr><td>P</td><td>szünet</td></tr>
+        <tr><td>F1 / F2</td><td>élet feladása / kilépés a pályáról (eredeti)</td></tr>
+        <tr><td>Esc</td><td>kilépés / kihagyás</td></tr>
+        <tr><td>Alt+Enter</td><td>teljes képernyő</td></tr>
+      </table>
+      <p class="small">Gamepad is működik (A = ütés, B = ugrás, vállgomb = előrenézés, Start = szünet). <a href="#" id="btn-forget">Betöltött fájlok törlése</a></p>
+    </section>
+    <p id="status"></p>
+  </div>
+
+  <div id="touch" hidden>
+    <div class="dpad">
+      <div data-key="2" class="t up">▲</div>
+      <div data-key="0" class="t left">◀</div>
+      <div data-key="1" class="t right">▶</div>
+      <div data-key="3" class="t down">▼</div>
+    </div>
+    <div class="actions">
+      <div data-key="5" class="t jump">UGRÁS</div>
+      <div data-key="4" class="t fire">ÜTÉS</div>
+    </div>
+    <button id="touch-pause">❚❚</button>
+  </div>
+</main>
+
+<script src="renderer.js"></script>
+<script src="pre2.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
