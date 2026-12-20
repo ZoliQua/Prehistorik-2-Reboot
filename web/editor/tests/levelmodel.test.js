@@ -201,3 +201,34 @@ test('copy a monster to another place', () => {
   assert.equal(z.y, zone.y);          // width, height kept
   assert.deepEqual([...z.params], [...zone.params]);
 });
+
+test('move a monster: the walking range moves with it', () => {
+  const raw = build([rec(9, 300, 50, 410), rec(5, 100, 60, 410)]);
+  const [walker, flyer] = LM.parseObjects(raw, MA).monsters;
+  const t9 = LM.MONSTER_TYPES.find(t => t.type === 9);
+  const [left, right, step, dist] = t9.fields;
+  LM.writeField(walker.params, left, 250); LM.writeField(walker.params, right, 400);
+  LM.writeField(walker.params, step, -2); LM.writeField(walker.params, dist, 30);
+  assert.equal(LM.moveMonster(walker, 340, 80), walker); // in place
+  assert.deepEqual([walker.x, walker.y], [340, 80]);
+  assert.equal(LM.readField(walker.params, left), 290);
+  assert.equal(LM.readField(walker.params, right), 440);
+  assert.equal(LM.readField(walker.params, step), -2); // not a position
+  assert.equal(LM.readField(walker.params, dist), 30);
+  LM.moveMonster(walker, 0, -5); // clamped to the map, the range shifts by the clamped dx
+  assert.deepEqual([walker.x, walker.y], [0, 0]);
+  assert.equal(LM.readField(walker.params, left), -50);
+  assert.equal(LM.readField(walker.params, right), 100);
+  const before = [...flyer.params];
+  LM.moveMonster(flyer, 200, 70); // no position fields: params kept
+  assert.deepEqual([flyer.x, flyer.y, [...flyer.params]], [200, 70, before]);
+  // written back, it reads the same
+  assert.equal(LM.writeMonsters(raw, MA, [walker, flyer], 0, 400).ok, true);
+  const w2 = LM.parseObjects(raw, MA).monsters[0];
+  assert.equal(LM.readField(w2.params, left), -50);
+});
+
+test('signed type 2 y_range and type 4 radius', () => {
+  assert.equal(LM.MONSTER_TYPES[2].fields.find(f => f.key === 'y_range').kind, 's8');
+  assert.equal(LM.MONSTER_TYPES[4].fields.find(f => f.key === 'radius').kind, 's8');
+});

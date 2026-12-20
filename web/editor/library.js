@@ -11,11 +11,12 @@
   const typeInfo = (t) => LevelModel.MONSTER_TYPES.find((e) => e.type === t);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
-  // ---------------------------------------------------------------- harvest (once per page load)
-  let cache = null;
+  // ---------------------------------------------------------------- harvest (once per set of game files)
+  let cache = null, firstOfType = null;
   function harvest() {
     if (cache) return cache;
     const E = ed(), maps = { monsters: new Map(), items: new Map(), platforms: new Map() };
+    firstOfType = new Map(); // monster type -> the first original record of that type (level order)
     const add = (kind, key, obj, type, level) => {
       const map = maps[kind];
       let e = map.get(key);
@@ -27,6 +28,7 @@
       const raw = E.unpack(`LEVEL${E.levelChar(level)}.SQZ`);
       if (!raw) continue;
       const { model } = E.parseLevel(raw, level);
+      for (const m of model.monsters) if (!firstOfType.has(m.type)) firstOfType.set(m.type, m);
       for (const m of model.monsters) add('monsters', `${m.type}:${m.spr}`, m, m.type, level + 1);
       for (const it of model.items) add('items', `${it.spr}`, it, null, level + 1);
       for (const p of model.platforms) add('platforms', `${p.spr}`, p, null, level + 1);
@@ -195,5 +197,10 @@
     E.status(`Lerakva: ${KIND_NAME[e.kind]} ${index + 1} (${e.kind === 'monsters' ? `típus ${e.type}, ` : ''}#${e.spr})`);
   }
 
-  window.Library = { open, close, entries: () => harvest() };
+  // the first original monster of type t (its params are the type's defaults), or null
+  function sampleOfType(t) { harvest(); return firstOfType.get(t) || null; }
+  // new game files: harvest again
+  function reset() { cache = null; firstOfType = null; }
+
+  window.Library = { open, close, entries: () => harvest(), sampleOfType, reset };
 })();

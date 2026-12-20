@@ -488,6 +488,7 @@ function setObjectPos(kind, obj, x, y) {
     obj.x = clamp(x / TILE, 0, 255) | (clamp(y / TILE, 0, Math.min(255, state.layout.h - 1)) << 8);
     return;
   }
+  if (kind === 'monsters') { LevelModel.moveMonster(obj, clamp(x, 0, 0xFFFF), clamp(y, 0, 0xFFFF)); return; } // a walker's range moves too
   obj.x = clamp(x, 0, 0xFFFF);
   obj.y = clamp(y, 0, 0xFFFF);
 }
@@ -766,6 +767,16 @@ function initUi() {
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest && ev.target.closest('button');
     if (b && ev.detail > 0 && !b.closest('dialog, #props')) b.blur();
+    // in the property panel the sprite buttons and the checkbox let go of the focus too (after the
+    // label's forwarded click); number fields and selects keep it
+    if (ev.detail > 0 && ev.target.closest && ev.target.closest('#props')) {
+      const letGo = () => {
+        const a = document.activeElement;
+        if (a && a.closest('#props') && (a.tagName === 'BUTTON' || (a.tagName === 'INPUT' && ['checkbox', 'radio'].includes(a.type)))) a.blur();
+      };
+      letGo();
+      setTimeout(letGo, 0);
+    }
   });
   window.addEventListener('keydown', (ev) => {
     const t = ev.target;
@@ -778,7 +789,7 @@ function initUi() {
     if (!mod && (typing || (t.closest && t.closest('dialog, #props')) ||
         (checkbox && (ev.key === 'Delete' || ev.key === 'Backspace')))) return;
     const k = ev.key.toLowerCase();
-    if ((ev.metaKey || ev.ctrlKey) && k === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); return; }
+    if ((ev.metaKey || ev.ctrlKey) && k === 'z') { ev.preventDefault(); dropFieldEdit(); ev.shiftKey ? redo() : undo(); return; }
     if ((ev.metaKey || ev.ctrlKey) && k === 's') {
       ev.preventDefault();
       if (!state.raw) return;
@@ -826,6 +837,14 @@ function initUi() {
     start();
   });
 }
+// a half-typed property field: back to the model's value and blurred, so its change event cannot
+// commit after an undo or redo
+function dropFieldEdit() {
+  const a = document.activeElement;
+  if (!a || a.tagName !== 'INPUT' || !a.closest('#props')) return;
+  if (window.Panels) Panels.renderProps(); // the updaters write the model values into the fields
+  a.blur();
+}
 // the library (library.js) opens on the object list's tab
 function openLibrary(tab) {
   tab = tab || (window.Panels ? Panels.tab() : 'monsters');
@@ -839,6 +858,7 @@ function confirmDiscard() {
 function start() {
   if (!findFile('LEVEL1.SQZ')) { $('drop').hidden = false; return; }
   $('drop').hidden = true;
+  if (window.Library) Library.reset(); // the library harvests the (maybe new) original levels again
   state.union = unpack('UNION.SQZ');
   state.sprites = unpack('SPRITES.SQZ');
   const p = mod.ccall('ed_sprite_sizes', 'number', [], []);

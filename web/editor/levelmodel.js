@@ -18,11 +18,11 @@
     { type: 0, len: 13, name: 'felülről érkezik (zóna)', zone: true, fields: [] },
     { type: 1, len: 13, name: 'álló', zone: false, fields: [] },
     { type: 2, len: 15, name: 'függőleges (fonalon)', zone: false, fields: [
-      U8(0xD, 'y_range', 'függőleges táv'), S8(0xE, 'unkE', 'függőleges sebesség')] },
+      S8(0xD, 'y_range', 'függőleges táv'), S8(0xE, 'unkE', 'függőleges sebesség')] }, // y_range: int8 (monsters.c:145)
     { type: 3, len: 14, name: 'leesik és fut', zone: false, fields: [
       U8(0xD, 'unkD', 'kiváltó távolság')] },
     { type: 4, len: 17, name: 'lengő', zone: false, fields: [
-      U8(0xD, 'radius', 'sugár'), U8(0xE, 'unkE', 'szögkorlát'),
+      S8(0xD, 'radius', 'sugár'), U8(0xE, 'unkE', 'szögkorlát'), // radius: int8 (monsters.c:92)
       U8(0xF, 'angle', 'kezdőszög'), U8(0x10, 'angle_step', 'szöglépés')] },
     { type: 5, len: 16, name: 'rárepül', zone: false, fields: [
       U8(0xD, 'x_range', 'vízszintes táv'), U8(0xE, 'y_range', 'függőleges táv'),
@@ -64,6 +64,8 @@
     if (n >= SPR_ITEMS_BASE) return n - SPR_ITEMS_BASE + itemsOff;
     return n;
   }
+  // itemsOff === 0xFFFF: none of the 16 original levels has it (checked), so the engine's item
+  // fix-up for that case (p2/level.c:134, int16 offset: file + 54) is not modelled; numbers are kept
   const itemSprFromFile = (n, itemsOff) => (n === 0xFFFF || itemsOff === 0xFFFF) ? n : n - itemsOff + SPR_ITEMS_BASE;
   const itemSprToFile = (n, itemsOff) => (n === null || n === 0xFFFF) ? 0xFFFF : (itemsOff === 0xFFFF ? n : n - SPR_ITEMS_BASE + itemsOff);
 
@@ -187,16 +189,24 @@
       m.x = Math.max(0, Math.min(255, Math.floor(x / 16))) | (Math.max(0, Math.min(255, Math.floor(y / 16))) << 8);
       return m;
     }
-    m.x = Math.max(0, Math.min(0xFFFF, Math.round(x)));
+    return moveMonster(m, x, y);
+  }
+
+  // moves a (non-zone) monster to x, y (map pixels, clamped to 0..0xFFFF) in place; the fields holding
+  // an absolute x (field.pos === 'x', the walking range of type 9) shift by the same dx, clamped to
+  // the field's range. Returns the monster.
+  function moveMonster(m, x, y) {
+    const t = typeInfo(m.type);
+    const nx = Math.max(0, Math.min(0xFFFF, Math.round(x))), dx = nx - m.x;
+    m.x = nx;
     m.y = Math.max(0, Math.min(0xFFFF, Math.round(y)));
-    const dx = m.x - sample.x;
-    for (const f of (t ? t.fields : [])) {
-      if (f.pos === 'x') writeField(m.params, f, Math.max(f.min, Math.min(f.max, readField(sample.params, f) + dx)));
+    if (dx) for (const f of (t ? t.fields : [])) {
+      if (f.pos === 'x') writeField(m.params, f, Math.max(f.min, Math.min(f.max, readField(m.params, f) + dx)));
     }
     return m;
   }
 
-  const api = { LIMITS, copyMonsterAt, readField, writeField, MONSTER_TYPES, MONSTER_LIMITS, parseObjects, writeMonsters, writeItem, writePlatform, changeType, parseAnimTable };
+  const api = { LIMITS, copyMonsterAt, moveMonster, readField, writeField, MONSTER_TYPES, MONSTER_LIMITS, parseObjects, writeMonsters, writeItem, writePlatform, changeType, parseAnimTable };
   globalThis.LevelModel = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

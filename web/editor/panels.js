@@ -233,6 +233,15 @@
       E.commit('típus', () => {
         const ms = E.state.model.monsters, old = ms[idx], m = LevelModel.changeType(old, t);
         if (E.isZone(old) !== E.isZone(m)) convertPos(old, m, h);
+        // the type's parameters from its first original record (zeros when there is none), the
+        // absolute x fields (type 9's walking range) shifted to this monster's place
+        const s = window.Library && Library.sampleOfType(t);
+        if (s) {
+          const x = m.x, y = m.y;
+          m.params.set(s.params.subarray(0, m.params.length));
+          m.x = s.x;
+          LevelModel.moveMonster(m, x, y);
+        }
         const sprs = monsterSprites(t);
         if (!sprs.includes(m.spr) && sprs.length) m.spr = sprs[0]; // a sprite the engine finds
         ms[idx] = m;
@@ -288,11 +297,12 @@
       form.append(el('h3', '', 'zóna (csempe)'));
       numField(form, 'col', 'oszlop', 0, 255, (m) => m.x & 255, (m, v) => { m.x = (m.x & 0xFF00) | v; });
       numField(form, 'row', 'sor', 0, Math.min(255, h - 1), (m) => m.x >> 8, (m, v) => { m.x = (m.x & 255) | (v << 8); });
-      numField(form, 'zw', 'szélesség', 0, 255, (m) => m.y & 255, (m, v) => { m.y = (m.y & 0xFF00) | v; });
-      numField(form, 'zh', 'magasság', 0, 255, (m) => m.y >> 8, (m, v) => { m.y = (m.y & 255) | (v << 8); });
+      // the size bytes hold tiles - 1 (the engine's test is inclusive): shown and edited as tiles
+      numField(form, 'zw', 'szélesség (cs.)', 1, 256, (m) => (m.y & 255) + 1, (m, v) => { m.y = (m.y & 0xFF00) | (v - 1); });
+      numField(form, 'zh', 'magasság (cs.)', 1, 256, (m) => (m.y >> 8) + 1, (m, v) => { m.y = (m.y & 255) | ((v - 1) << 8); });
     } else {
       form.append(el('h3', '', 'pozíció (pixel)'));
-      numField(form, 'x', 'x', 0, 0xFFFF, (m) => m.x, (m, v) => { m.x = v; });
+      numField(form, 'x', 'x', 0, 0xFFFF, (m) => m.x, (m, v) => { LevelModel.moveMonster(m, v, m.y); }); // a walker's range moves too
       numField(form, 'y', 'y', 0, 0xFFFF, (m) => m.y, (m, v) => { m.y = v; });
     }
     body.appendChild(form);
