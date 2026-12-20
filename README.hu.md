@@ -8,11 +8,13 @@ A **Prehistorik 2** (Titus, 1993) hű, visszafejtésen alapuló átirata **macOS
 
 ## ✨ Funkciók
 
-- **Hű játékmenet**: az időzítések, a szörnyek megjelenése, az előtér-csempék, a bemutató és a rejtett billentyűk az eredeti DOS-os program alapján, rutinról rutinra összevetve.
-- **HD mód**: minden figura és csempe 2× felskálázva (xBR), 640×400-as kép, menet közben kapcsolható.
-- **Új menüpontok**: `3-LEVEL SELECT` (mind a 10 pálya és 6 titkos pálya) és `4-SETTINGS` (HD mód, örök élet). A beállítások megmaradnak.
-- **Mac app** és **böngészős** változat (billentyűzet, kontroller).
-- Az eredeti rejtett extrái: a fejlesztők fotói (Ctrl+Alt+E a game over képernyőn), a stáblista (Ctrl+Alt+W), F1/F2.
+- **Hű játékmenet**: az időzítések, a szörnyek, az előtér-csempék, a demó és a rejtett billentyűk az eredeti DOS-programot követik.
+- **HD módok** (SETTINGS > HD MODE, Macen és böngészőben is): `2X` / `4X` figuránként és csempénként xBR-rel (a 16 pixeles csempék között nincs varrat); `PACK`: saját, MI-vel felskálázott **HD-csomag**, ahol nincs kép, ott xBR 4×. A csomag képe csak akkor jelenik meg, ha pontosan arra illik, amit a játék rajzol. Macen natív Retina felbontás.
+- **Új menüpontok**: `3-LEVEL SELECT` (10 pálya, 6 titkos pálya és `CONTINUE`) és `4-SETTINGS`: HD mód, örök élet, teljes képernyő, képszélesség (320 / 400 / 432 széles) és `CONTROLS`.
+- **Mentés és folytatás**: minden pálya elején automatikus mentés; a `LEVEL SELECT > CONTINUE` ponttal, életekkel, bunkóval folytatja.
+- **Átállítható irányítás**: minden művelethez egy billentyű és egy kontrollergomb; a nyilak, a Space/Return és az Esc a menükben mindig működnek.
+- **Pályanéző és -szerkesztő** a böngészőben: minden pálya nagyítással, mozgatással, tárgyakkal; csempék rajzolása; a játék a szerkesztett pályát tölti be.
+- **Mac-es app** és **böngészős** változat.
 
 ## 🔧 Fordítás
 

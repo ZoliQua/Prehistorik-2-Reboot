@@ -160,7 +160,7 @@ def main():
     ap.add_argument('dump', help='directory written by blues --hd-dump')
     ap.add_argument('out', help='pack directory, usually DATA/hd')
     ap.add_argument('--model', default='ultramix-balanced-4x', help='Upscayl model name')
-    ap.add_argument('--levels', default='', help='comma separated level numbers (default: all)')
+    ap.add_argument('--levels', default='', help='comma separated level numbers, or none (default: all)')
     ap.add_argument('--pictures', default='', help='directory written with BLUES_HD_DUMP_PICTURES (menus, screens)')
     ap.add_argument('--append', action='store_true', help='add to an existing pack.txt instead of replacing it')
     args = ap.parse_args()
@@ -168,7 +168,7 @@ def main():
         sys.exit('upscayl-bin not found: install Upscayl (brew install --cask upscayl)')
     sprites, levels = parse_dump(os.path.join(args.dump, 'dump.txt'))
     if args.levels:
-        keep = set(int(n) for n in args.levels.split(','))
+        keep = set() if args.levels == 'none' else set(int(n) for n in args.levels.split(','))
         levels = [lv for lv in levels if lv['num'] in keep]
     os.makedirs(args.out, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix='hdpack')

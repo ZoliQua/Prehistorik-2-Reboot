@@ -2,6 +2,21 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org).
 
+## [0.2.0] - 2026-12-20
+
+### Added
+- HD modes `4X` (two xBR passes) and `PACK` (AI upscaled HD packs with a pixel-exact match check and xBR 4× fallback), native Retina resolution on macOS.
+- HD pack tool chain: `--hd-dump` (levels, sprites, fixed pictures), `tools/hdpack/build_pack.py` (Upscayl models, continuous map upscale cut into per-cell tiles).
+- Per element HD (xBR 2×/4×) in the browser too, driven by the in-game settings.
+- Save at the start of every level and `CONTINUE` in `LEVEL SELECT`.
+- `SETTINGS > CONTROLS`: a key and a controller button for every action; Back = Esc; larger stick dead zone.
+- `SETTINGS > FULLSCREEN` and `SETTINGS > WIDTH` (320 / 400 / 432, desktop, at the next start).
+- Level viewer and editor (`web/editor`), and `LEVELx.EDT` edited levels in the engine.
+
+### Fixed
+- Monster club damage with unsigned energy (1020:8c48) and the 8-bit boss counter clamp (1020:8206).
+- More undefined behaviour found by UBSan.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added
