@@ -188,6 +188,7 @@ extern void	res_init(const char *datapath, int vga_size);
 extern void	res_fini();
 extern void	load_leveldat(const uint8_t *data, struct level_t *level);
 extern uint8_t *load_file(const char *filename);
+extern uint8_t *load_file_raw(const char *filename);
 
 /* game.c */
 extern bool	game_demo_playback(); /* original: DS:2879, attract mode replaying the recorded input */

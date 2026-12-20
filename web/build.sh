@@ -42,4 +42,14 @@ emcc $OPT -std=gnu99 -sDEFAULT_TO_CXX -Wall -Wno-unused-parameter -Wno-sign-comp
 	-o "$OUT/pre2.js"
 
 cp "$HERE"/shell/* "$OUT"/
+
+# the level viewer and editor (web/editor): the engine's decoders only
+mkdir -p "$OUT/editor"
+emcc $OPT -std=gnu99 -Wall -Wno-unused-parameter -Wno-sign-compare -I"$BLUES" \
+	"$HERE/editor/editor_tool.c" "$BLUES/p2/unpack.c" "$BLUES/p2/staticres.c" "$BLUES/util.c" \
+	-sALLOW_MEMORY_GROWTH -sMODULARIZE -sEXPORT_NAME=createPre2Editor \
+	-sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=FS,IDBFS,HEAPU8,ccall \
+	-sENVIRONMENT=web -lidbfs.js \
+	-o "$OUT/editor/editor_wasm.js"
+cp "$HERE"/editor/*.{html,js,css} "$OUT/editor/"
 echo "Built into $OUT"

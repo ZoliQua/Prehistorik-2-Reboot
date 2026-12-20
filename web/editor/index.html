@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prehistorik 2 · pályanéző és -szerkesztő</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<header>
+  <b>PRE<span>2</span></b> <small>pályanéző · szerkesztő</small>
+  <select id="level"></select>
+  <label><input type="checkbox" id="light"> fény-paletta</label>
+  <span class="sep"></span>
+  <button id="zoom-out" title="Kicsinyítés (−)">−</button>
+  <span id="zoom-label">100%</span>
+  <button id="zoom-in" title="Nagyítás (+)">+</button>
+  <button id="zoom-fit" title="Egész pálya (0)">teljes</button>
+  <button id="zoom-1" title="Eredeti méret (1)">1:1</button>
+  <span class="sep"></span>
+  <label><input type="checkbox" id="show-grid" checked> rács</label>
+  <label><input type="checkbox" id="show-objects" checked> tárgyak, szörnyek</label>
+  <span class="grow"></span>
+  <a href="../" title="Vissza a játékhoz">játék</a>
+</header>
+<main>
+  <div id="view"><canvas id="map"></canvas><div id="drop" hidden>
+    <p>A pályákhoz a játék eredeti fájljai kellenek (a játéknál egyszer betöltve itt is megvannak).</p>
+    <label class="btn">Mappa kiválasztása<input type="file" id="pick" webkitdirectory multiple hidden></label>
+  </div></div>
+  <aside>
+    <section>
+      <h2>Eszköz</h2>
+      <div class="tools">
+        <button data-tool="pan" class="on" title="Mozgatás (V)">mozgatás</button>
+        <button data-tool="paint" title="Rajzolás (B), jobb gomb: felvesz">rajzolás</button>
+        <button data-tool="pick" title="Csempe felvétele (I)">felvétel</button>
+        <button data-tool="start" title="Kezdőpont áthelyezése (S)">kezdőpont</button>
+      </div>
+      <div class="tools">
+        <button id="undo" title="Visszavonás (Cmd/Ctrl+Z)">visszavonás</button>
+        <button id="redo" title="Újra (Cmd/Ctrl+Shift+Z)">újra</button>
+      </div>
+    </section>
+    <section>
+      <h2>Csempék <span id="tile-sel"></span></h2>
+      <canvas id="tiles" width="256" height="256"></canvas>
+    </section>
+    <section>
+      <h2>Mentés</h2>
+      <div class="tools">
+        <button id="save" title="A böngészős játék ezt a pályát tölti be">mentés a játékba</button>
+        <button id="download" title="A Mac-es apphoz: a fájlt a data mappába kell tenni">letöltés</button>
+        <button id="revert" title="Az eredeti pálya visszaállítása">eredeti</button>
+        <button id="png" title="Az egész pálya képe">PNG</button>
+      </div>
+      <p id="save-state"></p>
+    </section>
+    <section>
+      <h2>Info</h2>
+      <pre id="info"></pre>
+    </section>
+  </aside>
+</main>
+<footer id="status"></footer>
+<script src="editor_wasm.js"></script>
+<script src="editor.js"></script>
+</body>
+</html>

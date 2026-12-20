@@ -24,6 +24,27 @@ uint8_t *load_file(const char *filename) {
 	return 0;
 }
 
+/* port: a file read as is, 0 (and no error) when it does not exist */
+uint8_t *load_file_raw(const char *filename) {
+	FILE *fp = fopen_nocase(_datapath, filename);
+	if (!fp) {
+		return 0;
+	}
+	fseek(fp, 0, SEEK_END);
+	const int size = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
+	uint8_t *p = (size > 0) ? (uint8_t *)malloc(size) : 0;
+	if (p && fread(p, 1, size, fp) != (size_t)size) {
+		free(p);
+		p = 0;
+	}
+	fclose(fp);
+	if (p) {
+		g_uncompressed_size = size;
+	}
+	return p;
+}
+
 static void detect_dos_demo() {
 	FILE *fp = fopen_nocase(_datapath, "JOYSTICK.SQZ");
 	if (fp) {

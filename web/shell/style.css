@@ -61,3 +61,4 @@ code { color: var(--accent); }
 .actions .t { position: static; width: 76px; height: 76px; border-radius: 50%; }
 #touch-pause { position: absolute; top: 10px; right: 10px; background: #ffffff1c; color: #fff; border: 0;
   border-radius: 8px; padding: 8px 12px; }
+#bar #link-editor { color: var(--accent); text-decoration: none; font-size: 13px; }

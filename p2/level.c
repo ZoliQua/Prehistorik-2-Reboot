@@ -266,9 +266,16 @@ static void load_level_data(int num) {
 	}
 	memset(&g_vars.objects_tbl[0], 0, sizeof(struct object_t) * OBJECTS_COUNT);
 	const int level = (num < 9) ? ('1' + num) : ('A' + num - 9);
-	snprintf(name, sizeof(name), "LEVEL%c.SQZ", level);
 	free(g_res.leveldat);
-	g_res.leveldat = load_file(name);
+	/* port: a level saved by the level editor (web/editor), uncompressed, replaces the original */
+	snprintf(name, sizeof(name), "LEVEL%c.EDT", level);
+	g_res.leveldat = load_file_raw(name);
+	if (g_res.leveldat) {
+		print_debug(DBG_GAME, "edited level '%s'", name);
+	} else {
+		snprintf(name, sizeof(name), "LEVEL%c.SQZ", level);
+		g_res.leveldat = load_file(name);
+	}
 	g_res.levellen = g_uncompressed_size;
 	const int offset = load_level_data_get_tilemap_size(num, g_res.leveldat, data);
 	print_debug(DBG_GAME, "tilemap offset %d", offset);
