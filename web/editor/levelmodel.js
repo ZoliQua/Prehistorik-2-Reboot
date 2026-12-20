@@ -10,7 +10,7 @@
   const f = (off, key, label, kind, min, max) => ({ off, key, label, kind: kind || 'u8', min, max });
   const U8 = (off, key, label) => f(off, key, label, 'u8', 0, 255);
   const S8 = (off, key, label) => f(off, key, label, 's8', -128, 127);
-  const U16 = (off, key, label) => f(off, key, label, 'u16', 0, 65535);
+  const S16 = (off, key, label) => f(off, key, label, 's16', -32768, 32767);
 
   const MONSTER_TYPES = [
     { type: 0, len: 13, name: 'felülről érkezik (zóna)', zone: true, fields: [] },
@@ -33,7 +33,7 @@
       U8(0xD, 'x_range', 'vízszintes táv'), S8(0xE, 'y_step', 'függőleges lépés'),
       S8(0xF, 'x_step', 'vízszintes lépés'), U8(0x10, 'y_range', 'függőleges táv')] },
     { type: 9, len: 19, name: 'vízszintesen jár', zone: false, fields: [
-      U16(0xD, 'unkD', 'bal határ (x)'), U16(0xF, 'unkF', 'jobb határ (x)'),
+      S16(0xD, 'unkD', 'bal határ (x)'), S16(0xF, 'unkF', 'jobb határ (x)'),
       S8(0x11, 'x_step', 'vízszintes lépés'), U8(0x12, 'x_dist', 'vízszintes távolság')] },
     { type: 10, len: 14, name: 'földből bújik elő (zóna)', zone: true, fields: [
       U8(0xD, 'unkD', 'vízszintes sebesség')] },
@@ -157,7 +157,24 @@
     return map;
   }
 
-  const api = { MONSTER_TYPES, MONSTER_LIMITS, parseObjects, writeMonsters, writeItem, writePlatform, changeType, parseAnimTable };
+  // read/write a field value inside a monster's params (field.off is the record offset, params start at 13)
+  const FIELD_SIZE = { u8: 1, s8: 1, u16: 2, s16: 2 };
+  function readField(params, field) {
+    const i = field.off - 13, n = FIELD_SIZE[field.kind];
+    if (i + n > params.length) return 0;
+    let v = params[i] | (n === 2 ? params[i + 1] << 8 : 0);
+    if (field.kind === 's8' && v > 127) v -= 256;
+    if (field.kind === 's16' && v > 32767) v -= 65536;
+    return v;
+  }
+  function writeField(params, field, value) {
+    const i = field.off - 13, n = FIELD_SIZE[field.kind];
+    if (i + n > params.length) return;
+    params[i] = value & 255;
+    if (n === 2) params[i + 1] = (value >> 8) & 255;
+  }
+
+  const api = { readField, writeField, MONSTER_TYPES, MONSTER_LIMITS, parseObjects, writeMonsters, writeItem, writePlatform, changeType, parseAnimTable };
   globalThis.LevelModel = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

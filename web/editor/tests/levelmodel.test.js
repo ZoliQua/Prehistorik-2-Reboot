@@ -69,12 +69,44 @@ test('overflow refused', () => {
   assert.deepEqual(raw, before);
 });
 
+test('byte limit refused', () => {
+  const raw = build([rec(1, 1, 2, 405)]);
+  const before = raw.slice();
+  const o = LM.parseObjects(raw, MA);
+  const big = LM.changeType(o.monsters[0], 6);
+  const many = [];
+  for (let i = 0; i < 150; ++i) many.push({ ...big });
+  const r = LM.writeMonsters(raw, MA, many, o.itemsOff, o.monstersOff);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /túl nagy \(3151 > 2048 bájt\)/);
+  assert.deepEqual(raw, before);
+});
+
 test('count limit refused', () => {
   const raw = build([rec(1, 1, 2, 405)]);
+  const before = raw.slice();
   const o = LM.parseObjects(raw, MA);
   const many = [];
   for (let i = 0; i < 151; ++i) many.push({ ...o.monsters[0] });
   assert.equal(LM.writeMonsters(raw, MA, many, o.itemsOff, o.monstersOff).ok, false);
+  assert.deepEqual(raw, before);
+});
+
+test('signed fields round-trip negative values', () => {
+  const t9 = LM.MONSTER_TYPES[9], t8 = LM.MONSTER_TYPES[8];
+  assert.equal(t9.fields.find(f => f.key === 'unkD').kind, 's16');
+  assert.equal(t8.fields.find(f => f.key === 'y_step').kind, 's8');
+  assert.equal(LM.MONSTER_TYPES[2].fields.find(f => f.key === 'unkE').kind, 's8');
+  const raw = build([rec(9, 1, 2, 405), rec(8, 1, 2, 405)]);
+  const o = LM.parseObjects(raw, MA);
+  const [a, b] = o.monsters;
+  const left = t9.fields[0], step = t9.fields[2], ys = t8.fields[1];
+  LM.writeField(a.params, left, -300); LM.writeField(a.params, step, -5); LM.writeField(b.params, ys, -2);
+  assert.equal(LM.writeMonsters(raw, MA, o.monsters, o.itemsOff, o.monstersOff).ok, true);
+  const o2 = LM.parseObjects(raw, MA);
+  assert.equal(LM.readField(o2.monsters[0].params, left), -300);
+  assert.equal(LM.readField(o2.monsters[0].params, step), -5);
+  assert.equal(LM.readField(o2.monsters[1].params, ys), -2);
 });
 
 test('sprite mapping', () => {
