@@ -10,7 +10,7 @@ const DATA_DIR = '/data';
 const NATIVE = new URLSearchParams(location.search).get('native');
 // p2/level.c: level_height_tbl, the map height in tiles (the map is always 256 tiles wide)
 const LEVEL_HEIGHTS = [0x31, 0x68, 0x31, 0x2D, 0x80, 0x80, 0x80, 0x56, 0x6E, 0x0C, 0x18, 0x33, 0x33, 0x26, 0xAD, 0x54];
-const MAX_GATES = 20, MAX_COLUMNS = 15, MAX_BONUSES = 80;
+const MAX_GATES = LevelModel.LIMITS.gates, MAX_COLUMNS = 15, MAX_BONUSES = 80;
 const SPR_MONSTERS_OFFSET = 312, SPR_COUNT = 461;
 const TILE = 16;
 
@@ -316,31 +316,35 @@ function label(ctx, z, text, x, y, color) {
 // ---------------------------------------------------------------- objects
 const isZone = (m) => m.type === 0 || m.type === 10; // x and y are a trigger zone in tiles
 
-// the sprite the engine draws for a monster (p2/level.c: level_update_objects_monsters):
-// the section of the monster's type in monster_anim_tbl, from there the first word equal to the
-// sprite number, then the first non-negative word (a negative one jumps back); null: no animation,
-// the engine skips the monster
-const frameCache = new Map();
-function monsterFrame(m) {
+// the sprites the engine draws for a monster (p2/level.c: level_update_objects_monsters): the section
+// of the monster's type in monster_anim_tbl, from there the first word equal to the sprite number;
+// then each frame takes the next non-negative word (a negative one jumps back: the loop). The first
+// frame is what the map shows; an empty list: no animation, the engine skips the monster.
+const animCache = new Map();
+function monsterAnim(m) {
   const b = state.animBytes;
-  if (!b) return null;
+  if (!b) return [];
   const key = m.type * 65536 + m.spr;
-  if (frameCache.has(key)) return frameCache.get(key);
+  if (animCache.has(key)) return animCache.get(key);
   const end = b.length;
-  let p = 0, frame = null;
+  let p = 0;
   do { p += 2; } while (p < end && (u16(b, p) !== 0x7D01 || u16(b, p + 2) !== m.type));
   p += 4;
   const num = m.spr - SPR_MONSTERS_OFFSET;
   while (p < end && u16(b, p) !== num) p += 2;
-  for (let guard = 0; p < end && guard < 64; ++guard) {
+  const frames = [], seen = new Set();
+  for (let guard = 0; p >= 0 && p < end && guard < 64; ++guard) {
     const w = u16(b, p);
-    if (w < 0x8000) { frame = SPR_MONSTERS_OFFSET + (w & 0x1FFF); break; }
-    p += w - 0x10000;
-    if (p < 0) break;
+    if (w >= 0x8000) { p += w - 0x10000; continue; }
+    if (seen.has(p) || (frames.length && (w === 0x7D00 || w === 0x7D01))) break; // looped, or the section ends
+    seen.add(p);
+    frames.push(SPR_MONSTERS_OFFSET + (w & 0x1FFF));
+    p += 2;
   }
-  frameCache.set(key, frame);
-  return frame;
+  animCache.set(key, frames);
+  return frames;
 }
+const monsterFrame = (m) => { const a = monsterAnim(m); return a.length ? a[0] : null; };
 
 // the rectangle of an object, as p2/level.c level_draw_objects places its sprite:
 // the bottom at y, the anchor at spr_offs_tbl from the left; a zone monster: its trigger zone
@@ -526,6 +530,12 @@ function centreOn(obj) {
   if (!kind) return;
   const r = objectRect(kind, obj);
   centreAt(r.x + r.w / 2, r.y + r.h / 2);
+}
+// the map point (pixels) at the centre of the view, inside the map
+function viewCentre() {
+  const dpr = window.devicePixelRatio || 1;
+  const x = state.ox + view.width / dpr / state.zoom / 2, y = state.oy + view.height / dpr / state.zoom / 2;
+  return { x: clamp(x, 0, 256 * TILE - 1), y: clamp(y, 0, state.layout.h * TILE - 1) };
 }
 // centres the view on a point of the map (pixels)
 function centreAt(x, y) {
@@ -754,6 +764,10 @@ function initUi() {
   window.addEventListener('keydown', (ev) => {
     const t = ev.target;
     if (t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type !== 'checkbox')) return;
+    if (t.closest && t.closest('dialog')) return; // the library dialog handles its own keys
+    // in the property panel (its buttons and checkboxes) only the Cmd/Ctrl shortcuts: Delete, the
+    // arrows and the letters would act on the map
+    if (t.closest && t.closest('#props') && !(ev.metaKey || ev.ctrlKey)) return;
     const k = ev.key.toLowerCase();
     if ((ev.metaKey || ev.ctrlKey) && k === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); return; }
     if ((ev.metaKey || ev.ctrlKey) && k === 's') {
@@ -807,8 +821,7 @@ function initUi() {
 function openLibrary(tab) {
   tab = tab || (window.Panels ? Panels.tab() : 'monsters');
   if (tab === 'gates') tab = 'monsters'; // the library has monsters, items and platforms
-  if (window.Library && typeof window.Library.open === 'function') window.Library.open(tab);
-  else status('A library a következő lépésben érkezik');
+  if (window.Library && state.raw) window.Library.open(tab);
 }
 function confirmDiscard() {
   return window.confirm('A nem mentett változások elvesznek. Folytatod?');
@@ -853,7 +866,8 @@ function start() {
   }
   window.__editor = {
     state, mod, changed, commit, select, centreOn, centreAt, status, setTool, openLibrary,
-    spriteImage, monsterFrame, objectRect, isZone, busy, SPR_COUNT, SPR_MONSTERS_OFFSET, TILE,
+    spriteImage, monsterFrame, monsterAnim, objectRect, isZone, busy, SPR_COUNT, SPR_MONSTERS_OFFSET, TILE,
+    unpack, parseLevel, levelChar, viewCentre,
   };
   start();
 })();

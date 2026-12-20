@@ -3,8 +3,10 @@
 // Byte layouts follow p2/resource.c (load_level_data) and p2/level.c (sprite fix-ups).
 (function () {
   const SPR_ITEMS_BASE = 53, SPR_MONSTERS_OFFSET = 312;
-  const MAX_ITEMS = 70, MAX_PLATFORMS = 16, MAX_BONUSES = 80;
-  const MONSTER_LIMITS = { count: 150, bytes: 0x800 };
+  // the level file's fixed tables (p2/resource.c): monsters in a 0x800 byte block, item, platform and gate slots
+  const LIMITS = Object.freeze({ monsters: 150, monsterBytes: 0x800, items: 70, platforms: 16, gates: 20 });
+  const MAX_ITEMS = LIMITS.items, MAX_PLATFORMS = LIMITS.platforms, MAX_BONUSES = 80;
+  const MONSTER_LIMITS = Object.freeze({ count: LIMITS.monsters, bytes: LIMITS.monsterBytes });
   const ANIM_MARKER = 0x7D01, ANIM_END = 0x7D00;
 
   const f = (off, key, label, kind, min, max) => ({ off, key, label, kind: kind || 'u8', min, max });
@@ -33,7 +35,7 @@
       U8(0xD, 'x_range', 'vízszintes táv'), S8(0xE, 'y_step', 'függőleges lépés'),
       S8(0xF, 'x_step', 'vízszintes lépés'), U8(0x10, 'y_range', 'függőleges táv')] },
     { type: 9, len: 19, name: 'vízszintesen jár', zone: false, fields: [
-      S16(0xD, 'unkD', 'bal határ (x)'), S16(0xF, 'unkF', 'jobb határ (x)'),
+      { ...S16(0xD, 'unkD', 'bal határ (x)'), pos: 'x' }, { ...S16(0xF, 'unkF', 'jobb határ (x)'), pos: 'x' },
       S8(0x11, 'x_step', 'vízszintes lépés'), U8(0x12, 'x_dist', 'vízszintes távolság')] },
     { type: 10, len: 14, name: 'földből bújik elő (zóna)', zone: true, fields: [
       U8(0xD, 'unkD', 'vízszintes sebesség')] },
@@ -174,7 +176,27 @@
     if (n === 2) params[i + 1] = (value >> 8) & 255;
   }
 
-  const api = { readField, writeField, MONSTER_TYPES, MONSTER_LIMITS, parseObjects, writeMonsters, writeItem, writePlatform, changeType, parseAnimTable };
+  // a copy of a monster record placed at another point (map pixels): every common field and parameter
+  // is kept, so it moves and times like the original. A zone type's x is the tile column and row of
+  // the point (its width and height, the y bytes, are kept); fields holding an absolute x
+  // (field.pos === 'x', the walking range of type 9) move with it. The copy is not expert-only.
+  function copyMonsterAt(sample, x, y) {
+    const t = typeInfo(sample.type);
+    const m = { ...sample, expert: false, params: Uint8Array.from(sample.params) };
+    if (t && t.zone) {
+      m.x = Math.max(0, Math.min(255, Math.floor(x / 16))) | (Math.max(0, Math.min(255, Math.floor(y / 16))) << 8);
+      return m;
+    }
+    m.x = Math.max(0, Math.min(0xFFFF, Math.round(x)));
+    m.y = Math.max(0, Math.min(0xFFFF, Math.round(y)));
+    const dx = m.x - sample.x;
+    for (const f of (t ? t.fields : [])) {
+      if (f.pos === 'x') writeField(m.params, f, Math.max(f.min, Math.min(f.max, readField(sample.params, f) + dx)));
+    }
+    return m;
+  }
+
+  const api = { LIMITS, copyMonsterAt, readField, writeField, MONSTER_TYPES, MONSTER_LIMITS, parseObjects, writeMonsters, writeItem, writePlatform, changeType, parseAnimTable };
   globalThis.LevelModel = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

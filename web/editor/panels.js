@@ -28,6 +28,7 @@
     image: '<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 16l-5-5-8.5 8"/>',
     library: '<path d="M4 4h4v16H4zM10 4h4v16h-4z"/><path d="M15.8 5.2l3.6-1 3.4 15.4-3.6 1z"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    close: '<path d="M6 6l12 12M18 6 6 18"/>',
     trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13M10 11v5.5M14 11v5.5"/>',
   };
   const svg = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -146,11 +147,12 @@
       ul.appendChild(li);
     }
     if (selLi) selLi.scrollIntoView({ block: 'nearest' });
+    const LIM = LevelModel.LIMITS;
     const info = {
-      monsters: `${m.monsters.length} / ${LevelModel.MONSTER_LIMITS.count} szörny · ${m.bytesUsed + 1} / ${LevelModel.MONSTER_LIMITS.bytes} bájt`,
-      items: `${m.items.length} / 70 hely foglalt`,
-      platforms: `${m.platforms.length} / 16 hely foglalt`,
-      gates: `${counts.gates} / 20 kapu · csak megtekintés`,
+      monsters: `${m.monsters.length} / ${LIM.monsters} szörny · ${m.bytesUsed + 1} / ${LIM.monsterBytes} bájt`,
+      items: `${m.items.length} / ${LIM.items} hely foglalt`,
+      platforms: `${m.platforms.length} / ${LIM.platforms} hely foglalt`,
+      gates: `${counts.gates} / ${LIM.gates} kapu · csak megtekintés`,
     };
     $('list-info').textContent = info[tab];
     $('obj-new').disabled = tab === 'gates';
@@ -214,7 +216,8 @@
   function convertPos(old, m, h) {
     if (ed().isZone(m)) {
       const col = Math.max(0, Math.min(255, (old.x >> 4) - 1)), row = Math.max(0, Math.min(h - 1, (old.y >> 4) - 2));
-      m.x = col | (row << 8); m.y = 2 | (2 << 8); // a 3×3 tile zone around the old place
+      m.x = col | (row << 8);
+      m.y = 2 | (2 << 8); // width and height bytes 2: the engine's test is inclusive, so 3×3 tiles around the old place
     } else {
       m.x = (old.x & 255) * 16 + 8; m.y = ((old.x >> 8) + 1) * 16;
     }

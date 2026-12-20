@@ -161,3 +161,43 @@ test('type table sanity', () => {
   assert.deepEqual(LM.MONSTER_LIMITS, { count: 150, bytes: 0x800 });
   for (const t of LM.MONSTER_TYPES) for (const f of t.fields) assert.ok(f.off >= 13 && f.off < t.len, `type ${t.type} ${f.key}`);
 });
+
+test('limits', () => {
+  assert.deepEqual({ ...LM.LIMITS }, { monsters: 150, monsterBytes: 0x800, items: 70, platforms: 16, gates: 20 });
+  assert.equal(LM.MONSTER_LIMITS.count, LM.LIMITS.monsters);
+  assert.equal(LM.MONSTER_LIMITS.bytes, LM.LIMITS.monsterBytes);
+  // the item and platform tables are LIMITS long: a sprite in the last slot is parsed
+  const raw = build([rec(1, 1, 2, 405)], 0xFFFF, 400);
+  raw.set([1, 0, 2, 0, 60, 0, 0], ITEMS + 7 * (LM.LIMITS.items - 1));
+  raw.set([1, 0, 2, 0, 70, 0], PLATS + 15 * (LM.LIMITS.platforms - 1));
+  const o = LM.parseObjects(raw, MA);
+  assert.deepEqual(o.items.map(i => i.slot), [LM.LIMITS.items - 1]);
+  assert.deepEqual(o.platforms.map(p => p.slot), [LM.LIMITS.platforms - 1]);
+  // 150 monsters fit, the 151st does not
+  const m = LM.parseObjects(build([rec(1, 1, 2, 405)]), MA).monsters[0];
+  const out = new Uint8Array(SIZE);
+  assert.equal(LM.writeMonsters(out, MA, Array(LM.LIMITS.monsters).fill(m), 0, 400).ok, true);
+  assert.equal(LM.writeMonsters(out, MA, Array(LM.LIMITS.monsters + 1).fill(m), 0, 400).ok, false);
+});
+
+test('copy a monster to another place', () => {
+  const raw = build([rec(9, 300, 50, 410, { expert: true, energy: 7, delay: 9, score: 4 }), rec(10, 5 | (6 << 8), 2 | (3 << 8), 420)]);
+  const [walker, zone] = LM.parseObjects(raw, MA).monsters;
+  const t9 = LM.MONSTER_TYPES.find(t => t.type === 9);
+  const [left, right, step, dist] = t9.fields;
+  LM.writeField(walker.params, left, 250); LM.writeField(walker.params, right, 400);
+  const c = LM.copyMonsterAt(walker, 1000, 64);
+  assert.equal(c.x, 1000); assert.equal(c.y, 64);
+  assert.equal(c.expert, false);
+  assert.deepEqual([c.type, c.spr, c.flags, c.energy, c.delay, c.tick, c.score], [walker.type, walker.spr, walker.flags, 7, 9, walker.tick, 4]);
+  assert.equal(LM.readField(c.params, left), 950); // the walking range moves with it
+  assert.equal(LM.readField(c.params, right), 1100);
+  assert.equal(LM.readField(c.params, step), LM.readField(walker.params, step));
+  assert.equal(LM.readField(c.params, dist), LM.readField(walker.params, dist));
+  assert.notEqual(c.params, walker.params);
+  assert.equal(LM.readField(walker.params, left), 250); // the sample is untouched
+  const z = LM.copyMonsterAt(zone, 40 * 16 + 5, 12 * 16 + 15);
+  assert.equal(z.x, 40 | (12 << 8)); // column, row: the tile under the point
+  assert.equal(z.y, zone.y);          // width, height kept
+  assert.deepEqual([...z.params], [...zone.params]);
+});

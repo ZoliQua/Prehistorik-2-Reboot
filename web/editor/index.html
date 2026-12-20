@@ -43,7 +43,7 @@
     <button class="icon" id="png" data-icon="image" title="Az egész pálya képe PNG-ben (nincs gyorsbillentyű)"></button>
   </div>
   <div class="group">
-    <button class="icon" id="library" data-icon="library" title="Library: szörnyek, tárgyak, platformok (L)"></button>
+    <button class="icon" id="library" data-icon="library" title="Könyvtár: szörnyek, tárgyak, platformok (L)"></button>
   </div>
   <span class="grow"></span>
   <a href="../" title="Vissza a játékhoz">játék</a>
@@ -57,7 +57,7 @@
       <button data-tab="gates" title="Kapuk">Kapuk <span></span></button>
     </nav>
     <div class="list-tools">
-      <button id="obj-new" title="Új objektum a libraryből (N)"><i data-icon="plus"></i> új</button>
+      <button id="obj-new" title="Új objektum a könyvtárból (N)"><i data-icon="plus"></i> új</button>
       <button id="obj-delete" title="A kijelölt objektum törlése (Delete)"><i data-icon="trash"></i> törlés</button>
     </div>
     <ul id="obj-list"></ul>
@@ -87,9 +87,26 @@
   </aside>
 </main>
 <footer id="status"></footer>
+<dialog id="lib" aria-labelledby="lib-title">
+  <div class="lib-head">
+    <h2 id="lib-title">Könyvtár</h2>
+    <nav class="lib-tabs">
+      <button type="button" data-lib-tab="monsters">Szörnyek <span></span></button>
+      <button type="button" data-lib-tab="items">Tárgyak <span></span></button>
+      <button type="button" data-lib-tab="platforms">Platformok <span></span></button>
+    </nav>
+    <input type="search" id="lib-search" placeholder="Keresés: név, típus, #sprite, pálya…" aria-label="Keresés">
+    <span id="lib-count"></span>
+    <span class="grow"></span>
+    <button type="button" class="icon" id="lib-close" data-icon="close" title="Bezárás (Esc)"></button>
+  </div>
+  <p class="lib-note">Az eredeti pályák objektumai. A „Lerakás” egy másolatot tesz a nézet közepére, ugyanazzal a mozgással és időzítéssel. A sprite-ok az aktuális pálya palettájával látszanak.</p>
+  <div id="lib-cards"></div>
+</dialog>
 <script src="editor_wasm.js"></script>
 <script src="levelmodel.js"></script>
 <script src="panels.js"></script>
 <script src="editor.js"></script>
+<script src="library.js"></script>
 </body>
 </html>
