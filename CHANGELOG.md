@@ -2,6 +2,19 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org).
 
+## [0.4.0] - 2026-12-20
+
+### Added
+- Level editor: icon toolbar with undo / redo, object list with tabs (monsters, items, platforms, gates) and a property panel (movement type 0-12, parameters, sprite, energy, score, delay, expert-only flag, position or trigger zone).
+- Level editor: add and delete monsters, items and platforms (limits: 150 monsters, 2048-byte monster block, 70 items, 16 platforms); byte-exact undo.
+- Level editor: library of the monsters, items and platforms of the 16 original levels with animated cards, properties and levels; place a copy into the current level.
+- The Mac app bundles every editor script.
+
+### Fixed
+- Zone monsters were drawn off the map; they are now zone frames inside it.
+- Static decorations (the spider web) are drawn under the other monsters, not over them.
+- Editor: library search resets on open; keys do not act while a form control has focus; the map and the library use the same sprite frames.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
