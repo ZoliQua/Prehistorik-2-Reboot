@@ -60,6 +60,7 @@ int main(int argc, char *argv[]) {
 	int scale_factor = DEFAULT_SCALE_FACTOR;
 	const char *scale_filter = DEFAULT_SCALE_FILTER;
 	bool fullscreen = false;
+	bool screen_size_option = false;
 	g_options.start_xpos16 = -1;
 	g_options.start_ypos16 = -1;
 	g_options.amiga_copper_bars = true;
@@ -128,6 +129,7 @@ int main(int argc, char *argv[]) {
 			scale_filter = strdup(optarg);
 			break;
 		case 9:
+			screen_size_option = true;
 			if (sscanf(optarg, "%dx%d", &g_options.screen_w, &g_options.screen_h) == 2) {
 				// align to tile 16x16
 				g_options.screen_w =  (g_options.screen_w + 15) & ~15;
@@ -167,6 +169,22 @@ int main(int argc, char *argv[]) {
 		fprintf(stdout, "No data files found\n");
 	} else {
 		g_sys.init();
+		if (!screen_size_option && g_sys.get_pref_path && g_sys.get_pref_path()) { /* port: SETTINGS > WIDTH */
+			char path[1024];
+			snprintf(path, sizeof(path), "%ssettings.cfg", g_sys.get_pref_path());
+			FILE *fp = fopen(path, "r");
+			if (fp) {
+				char line[64];
+				int w;
+				while (fgets(line, sizeof(line), fp)) {
+					if (sscanf(line, "width=%d", &w) == 1 && (w == 320 || w == 400 || w == 432)) {
+						g_options.screen_w = w;
+					}
+				}
+				fclose(fp);
+			}
+			g_options.width_setting = true;
+		}
 		if (g_sys.set_hd_pack_path) { /* port: HD pack in <datapath>/hd unless --hdpack is given */
 			char path[1024];
 			if (hd_pack_path) {

@@ -59,7 +59,8 @@ struct options_t {
 	bool cga_colors;
 	// 'p2' only options
 	bool hybrid_color;
-	const char *hd_dump_dir; /* port: write the graphics for the HD pack tools and exit */
+	const char *hd_dump_dir;
+	bool width_setting; /* port: the screen width comes from settings.cfg (desktop) */ /* port: write the graphics for the HD pack tools and exit */
 };
 
 struct game_t {

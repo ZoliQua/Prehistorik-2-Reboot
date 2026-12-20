@@ -132,6 +132,7 @@ static struct {
 	int hd;          /* enum sys_hd_mode_e */
 	bool immortal;
 	bool fullscreen;
+	int width;       /* desktop: used at the next start */
 	uint32_t base_cheats; /* the command line cheats */
 } _settings;
 
@@ -165,6 +166,7 @@ void settings_load() {
 	_settings.hd = g_sys.get_hd_mode ? g_sys.get_hd_mode() : HD_MODE_OFF;
 	_settings.fullscreen = g_sys.get_fullscreen ? g_sys.get_fullscreen() : false;
 	_settings.immortal = false;
+	_settings.width = GAME_SCREEN_W;
 	FILE *fp = settings_open("r");
 	if (fp) {
 		char line[64];
@@ -176,6 +178,8 @@ void settings_load() {
 				_settings.immortal = value != 0;
 			} else if (sscanf(line, "fullscreen=%d", &value) == 1) {
 				_settings.fullscreen = value != 0;
+			} else if (sscanf(line, "width=%d", &value) == 1 && (value == 320 || value == 400 || value == 432)) {
+				_settings.width = value;
 			}
 		}
 		fclose(fp);
@@ -188,6 +192,9 @@ static void settings_save() {
 	FILE *fp = settings_open("w");
 	if (fp) {
 		fprintf(fp, "hd=%d\nimmortal=%d\nfullscreen=%d\n", _settings.hd, _settings.immortal ? 1 : 0, _settings.fullscreen ? 1 : 0);
+		if (g_options.width_setting) {
+			fprintf(fp, "width=%d\n", _settings.width);
+		}
 		fclose(fp);
 		if (g_sys.storage_changed) {
 			g_sys.storage_changed();
@@ -418,6 +425,7 @@ enum {
 	SETTING_HD,
 	SETTING_IMMORTAL,
 	SETTING_FULLSCREEN,
+	SETTING_WIDTH,
 	SETTING_CONTROLS,
 	SETTING_COUNT
 };
@@ -498,7 +506,8 @@ void do_settings_screen() {
 	bool first = true;
 	for (;;) {
 		memcpy(_option_bitmap, _option_background, sizeof(_option_bitmap));
-		draw_text_centered(_option_bitmap, 102, "SETTINGS", &_menu2_yellow);
+		const bool restart = g_options.width_setting && _settings.width != GAME_SCREEN_W;
+		draw_text_centered(_option_bitmap, 100, restart ? "WIDTH AT RESTART" : "SETTINGS", &_menu2_yellow);
 		for (int i = 0; i < SETTING_COUNT; ++i) {
 			char line[32];
 			switch (i) {
@@ -511,12 +520,20 @@ void do_settings_screen() {
 			case SETTING_FULLSCREEN:
 				snprintf(line, sizeof(line), "FULLSCREEN %-4s", !g_sys.set_fullscreen ? "-" : (_settings.fullscreen ? "ON" : "OFF"));
 				break;
+			case SETTING_WIDTH:
+				if (g_options.width_setting) {
+					snprintf(line, sizeof(line), "WIDTH      %-4d", _settings.width);
+				} else {
+					snprintf(line, sizeof(line), "WIDTH      %-4s", "-");
+				}
+				break;
 			case SETTING_CONTROLS:
 				snprintf(line, sizeof(line), "CONTROLS   %-4s", (g_sys.input_actions && g_sys.input_actions() > 0) ? "SET" : "-");
 				break;
 			}
-			draw_text_centered(_option_bitmap, 120 + i * 15, line, row == i ? &_menu2_yellow : &_menu2_white);
+			draw_text_centered(_option_bitmap, 115 + i * 14, line, row == i ? &_menu2_yellow : &_menu2_white);
 		}
+
 		option_screen_present(first);
 		first = false;
 		const int keys = option_screen_wait_key();
@@ -541,6 +558,16 @@ void do_settings_screen() {
 			case SETTING_FULLSCREEN:
 				if (g_sys.set_fullscreen) {
 					_settings.fullscreen = !_settings.fullscreen;
+				}
+				break;
+			case SETTING_WIDTH:
+				if (g_options.width_setting) {
+					static const int widths[] = { 320, 400, 432 };
+					int i = 0;
+					while (i < 3 && widths[i] != _settings.width) {
+						++i;
+					}
+					_settings.width = widths[(i + (dir > 0 ? 1 : 2)) % 3];
 				}
 				break;
 			case SETTING_CONTROLS:
