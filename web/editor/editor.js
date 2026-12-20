@@ -221,6 +221,7 @@ function loadLevel(level) {
   buildMap();
   fitView();
   updateSaveState();
+  refreshPanels();
   status(`${levelName(level)} · ${256}×${L.h} csempe · ${state.model.items.length} tárgy · ${state.model.monsters.length} szörny`);
 }
 function reparse() {
@@ -373,8 +374,10 @@ const selectedObj = () => (state.selected ? state.model[state.selected.kind][sta
 
 function drawObjects(ctx, z) {
   const selObj = selectedObj();
+  const zones = $('show-zones').checked;
   for (const { kind, obj } of drawList()) {
     const k = OBJECT_KINDS[kind], r = objectRect(kind, obj);
+    if (r.zone && !zones) continue;
     const sel = obj === selObj, color = sel ? '#ffffff' : k.color;
     if (r.img) ctx.drawImage(r.img, r.x, r.y);
     ctx.strokeStyle = color; ctx.lineWidth = (sel ? 2 : 1) / z;
@@ -428,6 +431,7 @@ const monstersKey = (list) => JSON.stringify(list, (k, v) => (v instanceof Uint8
 // an edit elsewhere keeps its bytes as they were. Returns false when the model refuses the change.
 function commit(label, mutate, before) {
   if (!state.raw) return false;
+  if (busy()) { status('Előbb fejezd be a húzást vagy a rajzolást'); return false; }
   before = before || state.raw.slice();
   if (mutate) mutate();
   const m = state.model, raw = state.raw;
@@ -436,7 +440,7 @@ function commit(label, mutate, before) {
     const r = LevelModel.writeMonsters(raw, state.layout.monsterAttr, m.monsters, m.itemsOff, m.monstersOff);
     if (!r.ok) {
       state.raw = before;
-      reparse(); draw(); updateSaveState(); showObjectInfo();
+      reparse(); afterChange();
       status(`Nem sikerült: ${r.error}`);
       return false;
     }
@@ -448,8 +452,17 @@ function commit(label, mutate, before) {
     state.undo.push({ label, before, after: state.raw.slice() });
     state.redo = [];
   }
-  draw(); updateSaveState(); showObjectInfo();
+  afterChange();
   return true;
+}
+// a drag or a paint stroke is changing raw live: no other edit, undo or redo until it ends
+const busy = () => !!(moving || stroke);
+function afterChange() { draw(); updateSaveState(); showObjectInfo(); refreshPanels(); }
+// the object list and the property panel (panels.js)
+function refreshPanels() {
+  if (!window.Panels || !state.model) return;
+  Panels.renderList();
+  Panels.renderProps();
 }
 // undo / redo: the whole raw; the tile canvases are rebuilt only when the map or the tiles changed
 function restore(bytes) {
@@ -457,10 +470,10 @@ function restore(bytes) {
   state.raw = bytes.slice();
   reparse();
   if (mapChanged) { buildTiles(); buildMap(); }
-  draw(); updateSaveState(); showObjectInfo();
+  afterChange();
 }
-function undo() { const e = state.undo.pop(); if (e) { state.redo.push(e); restore(e.before); status(`Visszavonva: ${e.label}`); } }
-function redo() { const e = state.redo.pop(); if (e) { state.undo.push(e); restore(e.after); status(`Újra: ${e.label}`); } }
+function undo() { if (busy()) return; const e = state.undo.pop(); if (e) { state.redo.push(e); restore(e.before); status(`Visszavonva: ${e.label}`); } }
+function redo() { if (busy()) return; const e = state.redo.pop(); if (e) { state.undo.push(e); restore(e.after); status(`Újra: ${e.label}`); } }
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
 // a position in pixels; a zone monster moves by whole tiles (the x bytes: column and row; the y bytes,
@@ -478,11 +491,22 @@ function objectPos(kind, obj) {
   if (kind === 'monsters' && isZone(obj)) return { x: (obj.x & 255) * TILE, y: (obj.x >> 8) * TILE };
   return { x: obj.x, y: obj.y };
 }
+// the topmost object under p (map pixels). A zone monster's frame can cover a big part of the
+// level, so the other objects come first, and a zone is hit only at its sprite or its border.
 function objectAt(p) {
   const list = drawList(); // the topmost first: the last drawn
+  const inside = (x, y, w, h) => p.x >= x && p.x < x + w && p.y >= y && p.y < y + h;
   for (let i = list.length - 1; i >= 0; --i) {
     const r = objectRect(list[i].kind, list[i].obj);
-    if (p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h) return list[i];
+    if (!r.zone && inside(r.x, r.y, r.w, r.h)) return list[i];
+  }
+  if (!$('show-zones').checked) return null;
+  const b = Math.max(3, 6 / state.zoom); // the border band, about 6 screen pixels
+  for (let i = list.length - 1; i >= 0; --i) {
+    const r = objectRect(list[i].kind, list[i].obj);
+    if (!r.zone) continue;
+    if (r.img && inside(r.x, r.y, r.img.width, r.img.height)) return list[i];
+    if (inside(r.x - b, r.y - b, r.w + 2 * b, r.h + 2 * b) && !inside(r.x + b, r.y + b, r.w - 2 * b, r.h - 2 * b)) return list[i];
   }
   return null;
 }
@@ -490,6 +514,7 @@ function select(kind, index) {
   state.selected = (kind && index >= 0 && index < state.model[kind].length) ? { kind, index } : null;
   if (state.selected) showObjectInfo(); else $('info').textContent = '';
   draw();
+  refreshPanels();
 }
 function kindOf(obj) {
   for (const kind of Object.keys(OBJECT_KINDS)) if (state.model[kind].includes(obj)) return kind;
@@ -499,9 +524,14 @@ function kindOf(obj) {
 function centreOn(obj) {
   const kind = kindOf(obj);
   if (!kind) return;
-  const r = objectRect(kind, obj), dpr = window.devicePixelRatio || 1;
-  state.ox = r.x + r.w / 2 - view.width / dpr / state.zoom / 2;
-  state.oy = r.y + r.h / 2 - view.height / dpr / state.zoom / 2;
+  const r = objectRect(kind, obj);
+  centreAt(r.x + r.w / 2, r.y + r.h / 2);
+}
+// centres the view on a point of the map (pixels)
+function centreAt(x, y) {
+  const dpr = window.devicePixelRatio || 1;
+  state.ox = x - view.width / dpr / state.zoom / 2;
+  state.oy = y - view.height / dpr / state.zoom / 2;
   draw();
 }
 function nudgeSelected(dx, dy) {
@@ -535,7 +565,7 @@ function pickTile(t) {
 }
 function setTool(t) {
   state.tool = t;
-  if (t !== 'move') state.selected = null;
+  if (t !== 'move' && state.selected) { state.selected = null; refreshPanels(); }
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   view.style.cursor = t === 'pan' ? 'grab' : t === 'move' ? 'move' : 'crosshair';
 }
@@ -711,17 +741,28 @@ function initUi() {
   $('zoom-1').onclick = () => setZoom(1);
   $('show-grid').onchange = draw;
   $('show-objects').onchange = draw;
+  $('show-zones').onchange = draw;
+  const toggle = (id) => { const c = $(id); c.checked = !c.checked; c.dispatchEvent(new Event('change')); };
   document.querySelectorAll('[data-tool]').forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
   $('undo').onclick = undo;
   $('redo').onclick = redo;
   $('save').onclick = save;
+  $('library').onclick = () => openLibrary();
   $('download').onclick = () => download(`LEVEL${levelChar(state.level)}.EDT`, state.raw, 'application/octet-stream');
   $('revert').onclick = revert;
   $('png').onclick = () => state.mapCanvas.toBlob((b) => download(`level${state.level + 1}.png`, b, 'image/png'));
   window.addEventListener('keydown', (ev) => {
-    if (ev.target.tagName === 'SELECT') return;
+    const t = ev.target;
+    if (t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type !== 'checkbox')) return;
     const k = ev.key.toLowerCase();
     if ((ev.metaKey || ev.ctrlKey) && k === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); return; }
+    if ((ev.metaKey || ev.ctrlKey) && k === 's') {
+      ev.preventDefault();
+      if (!state.raw) return;
+      if (!ev.shiftKey) save();
+      else if (!NATIVE) $('download').click();
+      return;
+    }
     if (ev.metaKey || ev.ctrlKey) return;
     const step = 64 / state.zoom;
     if (k === '+' || k === '=') setZoom(state.zoom * 1.25);
@@ -736,6 +777,13 @@ function initUi() {
     else if (k === 's') setTool('start');
     else if (k === 'm') setTool('move');
     else if (k === 'escape') select(null);
+    else if (k === 'g') toggle('show-grid');
+    else if (k === 'o') toggle('show-objects');
+    else if (k === 'z') toggle('show-zones');
+    else if (k === 'p') toggle('light');
+    else if (k === 'l') openLibrary();
+    else if (k === 'n') $('obj-new').click();
+    else if ((k === 'delete' || k === 'backspace') && state.selected) $('obj-delete').click();
     else if (state.selected && k.startsWith('arrow')) {
       const d = ev.shiftKey ? 16 : 1;
       nudgeSelected(k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0);
@@ -754,6 +802,13 @@ function initUi() {
     status(`${n} fájl betöltve`);
     start();
   });
+}
+// the library (library.js) opens on the object list's tab
+function openLibrary(tab) {
+  tab = tab || (window.Panels ? Panels.tab() : 'monsters');
+  if (tab === 'gates') tab = 'monsters'; // the library has monsters, items and platforms
+  if (window.Library && typeof window.Library.open === 'function') window.Library.open(tab);
+  else status('A library a következő lépésben érkezik');
 }
 function confirmDiscard() {
   return window.confirm('A nem mentett változások elvesznek. Folytatod?');
@@ -796,6 +851,9 @@ function start() {
     mod.FS.mount(mod.IDBFS, {}, DATA_DIR);
     await syncfs(true);
   }
-  window.__editor = { state, mod, changed, commit, select, centreOn };
+  window.__editor = {
+    state, mod, changed, commit, select, centreOn, centreAt, status, setTool, openLibrary,
+    spriteImage, monsterFrame, objectRect, isZone, busy, SPR_COUNT, SPR_MONSTERS_OFFSET, TILE,
+  };
   start();
 })();

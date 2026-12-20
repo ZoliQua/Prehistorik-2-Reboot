@@ -8,40 +8,69 @@
 </head>
 <body>
 <header>
-  <b>PRE<span>2</span></b> <small>pályanéző · szerkesztő</small>
-  <select id="level"></select>
-  <label><input type="checkbox" id="light"> fény-paletta</label>
-  <span class="sep"></span>
-  <button id="zoom-out" title="Kicsinyítés (−)">−</button>
-  <span id="zoom-label">100%</span>
-  <button id="zoom-in" title="Nagyítás (+)">+</button>
-  <button id="zoom-fit" title="Egész pálya (0)">teljes</button>
-  <button id="zoom-1" title="Eredeti méret (1)">1:1</button>
-  <span class="sep"></span>
-  <label><input type="checkbox" id="show-grid" checked> rács</label>
-  <label><input type="checkbox" id="show-objects" checked> tárgyak, szörnyek</label>
+  <b>PRE<span>2</span></b>
+  <div class="group">
+    <button class="icon" data-tool="pan" data-icon="pan" title="Mozgatás (V)"></button>
+    <button class="icon" data-tool="paint" data-icon="paint" title="Rajzolás (B), jobb gomb: felvesz"></button>
+    <button class="icon" data-tool="pick" data-icon="pick" title="Csempe felvétele (I)"></button>
+    <button class="icon" data-tool="move" data-icon="move" title="Tárgyak, szörnyek, platformok áthelyezése (M); nyilak: 1 pixel, Shift: 16"></button>
+    <button class="icon" data-tool="start" data-icon="start" title="Kezdőpont áthelyezése (S)"></button>
+  </div>
+  <div class="group">
+    <button class="icon" id="undo" data-icon="undo" title="Visszavonás (Cmd/Ctrl+Z)"></button>
+    <button class="icon" id="redo" data-icon="redo" title="Újra (Cmd/Ctrl+Shift+Z)"></button>
+  </div>
+  <div class="group">
+    <button class="icon" id="zoom-out" data-icon="zoomOut" title="Kicsinyítés (−)"></button>
+    <span id="zoom-label">100%</span>
+    <button class="icon" id="zoom-in" data-icon="zoomIn" title="Nagyítás (+)"></button>
+    <button class="icon" id="zoom-fit" data-icon="fit" title="Egész pálya (0)"></button>
+    <button class="icon" id="zoom-1" data-icon="one" title="Eredeti méret (1)"></button>
+  </div>
+  <div class="group">
+    <label class="icon toggle" title="Rács (G)"><input type="checkbox" id="show-grid" checked><i data-icon="grid"></i></label>
+    <label class="icon toggle" title="Tárgyak, szörnyek, platformok (O)"><input type="checkbox" id="show-objects" checked><i data-icon="objects"></i></label>
+    <label class="icon toggle" title="Szörnyzónák (Z)"><input type="checkbox" id="show-zones" checked><i data-icon="zones"></i></label>
+  </div>
+  <div class="group">
+    <select id="level" title="Pálya"></select>
+    <label class="icon toggle" title="Fény-paletta (P)"><input type="checkbox" id="light"><i data-icon="light"></i></label>
+  </div>
+  <div class="group">
+    <button class="icon" id="save" data-icon="save" title="Mentés a játékba (Cmd/Ctrl+S): a böngészős játék ezt a pályát tölti be"></button>
+    <button class="icon" id="download" data-icon="download" title="Letöltés (Cmd/Ctrl+Shift+S): a Mac-es apphoz a fájlt a data mappába kell tenni"></button>
+    <button class="icon" id="revert" data-icon="revert" title="Eredeti pálya visszaállítása (nincs gyorsbillentyű)"></button>
+    <button class="icon" id="png" data-icon="image" title="Az egész pálya képe PNG-ben (nincs gyorsbillentyű)"></button>
+  </div>
+  <div class="group">
+    <button class="icon" id="library" data-icon="library" title="Library: szörnyek, tárgyak, platformok (L)"></button>
+  </div>
   <span class="grow"></span>
   <a href="../" title="Vissza a játékhoz">játék</a>
 </header>
 <main>
+  <aside id="left">
+    <nav id="tabs">
+      <button data-tab="monsters" class="on" title="Szörnyek">Szörnyek <span></span></button>
+      <button data-tab="items" title="Tárgyak">Tárgyak <span></span></button>
+      <button data-tab="platforms" title="Platformok">Platformok <span></span></button>
+      <button data-tab="gates" title="Kapuk">Kapuk <span></span></button>
+    </nav>
+    <div class="list-tools">
+      <button id="obj-new" title="Új objektum a libraryből (N)"><i data-icon="plus"></i> új</button>
+      <button id="obj-delete" title="A kijelölt objektum törlése (Delete)"><i data-icon="trash"></i> törlés</button>
+    </div>
+    <ul id="obj-list"></ul>
+    <p id="list-info"></p>
+  </aside>
   <div id="view"><canvas id="map"></canvas><div id="drop" hidden>
     <p>A pályákhoz a játék eredeti fájljai kellenek (a játéknál egyszer betöltve itt is megvannak).</p>
     <label class="btn">Mappa kiválasztása<input type="file" id="pick" webkitdirectory multiple hidden></label>
   </div></div>
-  <aside>
-    <section>
-      <h2>Eszköz</h2>
-      <div class="tools">
-        <button data-tool="pan" class="on" title="Mozgatás (V)">mozgatás</button>
-        <button data-tool="paint" title="Rajzolás (B), jobb gomb: felvesz">rajzolás</button>
-        <button data-tool="pick" title="Csempe felvétele (I)">felvétel</button>
-        <button data-tool="move" title="Tárgyak, szörnyek, platformok áthelyezése (M); nyilak: 1 pixel, Shift: 16">áthelyezés</button>
-        <button data-tool="start" title="Kezdőpont áthelyezése (S)">kezdőpont</button>
-      </div>
-      <div class="tools">
-        <button id="undo" title="Visszavonás (Cmd/Ctrl+Z)">visszavonás</button>
-        <button id="redo" title="Újra (Cmd/Ctrl+Shift+Z)">újra</button>
-      </div>
+  <aside id="right">
+    <section id="props">
+      <h2>Tulajdonságok <span id="props-title"></span></h2>
+      <div id="props-body"></div>
     </section>
     <section>
       <h2>Csempék <span id="tile-sel"></span></h2>
@@ -49,12 +78,6 @@
     </section>
     <section>
       <h2>Mentés</h2>
-      <div class="tools">
-        <button id="save" title="A böngészős játék ezt a pályát tölti be">mentés a játékba</button>
-        <button id="download" title="A Mac-es apphoz: a fájlt a data mappába kell tenni">letöltés</button>
-        <button id="revert" title="Az eredeti pálya visszaállítása">eredeti</button>
-        <button id="png" title="Az egész pálya képe">PNG</button>
-      </div>
       <p id="save-state"></p>
     </section>
     <section>
@@ -66,6 +89,7 @@
 <footer id="status"></footer>
 <script src="editor_wasm.js"></script>
 <script src="levelmodel.js"></script>
+<script src="panels.js"></script>
 <script src="editor.js"></script>
 </body>
 </html>
