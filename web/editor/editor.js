@@ -762,15 +762,21 @@ function initUi() {
   $('download').onclick = () => download(`LEVEL${levelChar(state.level)}.EDT`, state.raw, 'application/octet-stream');
   $('revert').onclick = revert;
   $('png').onclick = () => state.mapCanvas.toBlob((b) => download(`level${state.level + 1}.png`, b, 'image/png'));
+  // a mouse click leaves no focus on a toolbar button, so the shortcuts keep working (Tab focus stays)
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('button');
+    if (b && ev.detail > 0 && !b.closest('dialog, #props')) b.blur();
+  });
   window.addEventListener('keydown', (ev) => {
     const t = ev.target;
-    // a focused form control keeps its keys (also the toolbar checkbox and buttons)
-    if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(t.tagName) && !(ev.metaKey || ev.ctrlKey)) return;
-    if (t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type !== 'checkbox')) return;
-    if (t.closest && t.closest('dialog')) return; // the library dialog handles its own keys
-    // in the property panel (its buttons and checkboxes) only the Cmd/Ctrl shortcuts: Delete, the
-    // arrows and the letters would act on the map
-    if (t.closest && t.closest('#props') && !(ev.metaKey || ev.ctrlKey)) return;
+    const mod = ev.metaKey || ev.ctrlKey;
+    // one guard: text entry, the property panel and the library dialog keep their keys (only the
+    // Cmd/Ctrl shortcuts pass); a focused checkbox/radio must not turn Delete/Backspace into a map action
+    const typing = t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' ||
+      (t.tagName === 'INPUT' && !['checkbox', 'radio', 'button'].includes(t.type));
+    const checkbox = t.tagName === 'INPUT' && ['checkbox', 'radio'].includes(t.type);
+    if (!mod && (typing || (t.closest && t.closest('dialog, #props')) ||
+        (checkbox && (ev.key === 'Delete' || ev.key === 'Backspace')))) return;
     const k = ev.key.toLowerCase();
     if ((ev.metaKey || ev.ctrlKey) && k === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); return; }
     if ((ev.metaKey || ev.ctrlKey) && k === 's') {
