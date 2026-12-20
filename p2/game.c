@@ -991,6 +991,14 @@ static int do_menu() {
 			if (num < 0) {
 				continue;
 			}
+			if (num == LEVEL_SELECT_CONTINUE) { /* port: the game saved at the start of the last level */
+				if (!savegame_restore()) {
+					continue;
+				}
+				_mode_expert = !g_vars.beginner_flag;
+				demo_start_recording(_mode_expert);
+				return MENU_START_GAME;
+			}
 			if (num == 8 || num == 9) { /* the castle levels are only played in expert mode */
 				_mode_expert = true;
 			} else if (!do_difficulty_screen()) {
@@ -1305,6 +1313,9 @@ static void game_run() {
 				if (_demo.playback && _demo.end) {
 					break;
 				}
+			}
+			if (!_demo.playback) {
+				savegame_write(); /* port: CONTINUE in LEVEL SELECT */
 			}
 			do_level();
 			print_debug(DBG_GAME, "previous level %d current %d", level_num, g_vars.level_num);

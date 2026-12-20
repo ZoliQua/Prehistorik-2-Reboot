@@ -271,6 +271,77 @@ static void option_screen_close() {
 	g_sys.input.space = g_sys.input.jump = false;
 }
 
+/* --- save game: written at the start of every level, restored by CONTINUE --- */
+
+static struct {
+	bool valid;
+	int level_num, lifes, club_power, club_type, bonus_letters;
+	uint32_t score, score_extra_life;
+	bool beginner;
+} _save;
+
+static FILE *savegame_open(const char *mode) {
+	if (!g_sys.get_pref_path || !g_sys.get_pref_path()) {
+		return 0;
+	}
+	char path[1024];
+	snprintf(path, sizeof(path), "%ssavegame.cfg", g_sys.get_pref_path());
+	return fopen(path, mode);
+}
+
+static void savegame_read() {
+	memset(&_save, 0, sizeof(_save));
+	FILE *fp = savegame_open("r");
+	if (!fp) {
+		return;
+	}
+	char line[64];
+	int fields = 0;
+	while (fgets(line, sizeof(line), fp)) {
+		unsigned value;
+		if (sscanf(line, "level=%u", &value) == 1 && value < 16) { _save.level_num = value; fields |= 1; }
+		else if (sscanf(line, "lifes=%u", &value) == 1) { _save.lifes = value; fields |= 2; }
+		else if (sscanf(line, "score=%u", &value) == 1) { _save.score = value; fields |= 4; }
+		else if (sscanf(line, "score_extra_life=%u", &value) == 1) { _save.score_extra_life = value; }
+		else if (sscanf(line, "club_power=%u", &value) == 1) { _save.club_power = value; }
+		else if (sscanf(line, "club_type=%u", &value) == 1) { _save.club_type = value; }
+		else if (sscanf(line, "bonus_letters=%u", &value) == 1) { _save.bonus_letters = value; }
+		else if (sscanf(line, "beginner=%u", &value) == 1) { _save.beginner = value != 0; fields |= 8; }
+	}
+	fclose(fp);
+	_save.valid = (fields == 15);
+}
+
+void savegame_write() {
+	FILE *fp = savegame_open("w");
+	if (!fp) {
+		return;
+	}
+	fprintf(fp, "level=%d\nlifes=%d\nscore=%u\nscore_extra_life=%u\nclub_power=%d\nclub_type=%d\nbonus_letters=%d\nbeginner=%d\n",
+		g_vars.level_num, g_vars.player_lifes, (unsigned)g_vars.score, (unsigned)g_vars.score_extra_life,
+		g_vars.player_club_power, g_vars.player_club_type, g_vars.player_bonus_letters_mask, g_vars.beginner_flag ? 1 : 0);
+	fclose(fp);
+	if (g_sys.storage_changed) {
+		g_sys.storage_changed();
+	}
+}
+
+bool savegame_restore() {
+	savegame_read();
+	if (!_save.valid) {
+		return false;
+	}
+	g_vars.level_num = _save.level_num;
+	g_vars.player_lifes = _save.lifes;
+	g_vars.score = _save.score;
+	g_vars.score_extra_life = _save.score_extra_life;
+	g_vars.player_club_power = _save.club_power;
+	g_vars.player_club_type = _save.club_type;
+	g_vars.player_bonus_letters_mask = _save.bonus_letters;
+	g_vars.beginner_flag = _save.beginner;
+	return true;
+}
+
 #define LEVEL_SELECT_COUNT 16
 
 static void level_select_name(int num, char *buf, int size) {
@@ -286,34 +357,44 @@ int do_level_select_screen() {
 	if (!option_screen_open()) {
 		return -1;
 	}
-	int num = 0;
+	savegame_read();
+	const int first_num = _save.valid ? -1 : 0; /* -1: CONTINUE */
+	int num = first_num;
 	bool first = true;
 	for (;;) {
 		memcpy(_option_bitmap, _option_background, sizeof(_option_bitmap));
 		draw_text_centered(_option_bitmap, 104, "LEVEL SELECT", &_menu2_yellow);
 		char name[16];
-		level_select_name(num, name, sizeof(name));
 		char line[32];
-		snprintf(line, sizeof(line), "- %-8s -", name);
-		draw_text_centered(_option_bitmap, 134, line, &_menu2_white);
+		if (num < 0) {
+			snprintf(line, sizeof(line), "- CONTINUE -");
+			draw_text_centered(_option_bitmap, 134, line, &_menu2_yellow);
+			level_select_name(_save.level_num, name, sizeof(name));
+			draw_text_centered(_option_bitmap, 152, name, &_menu2_white);
+		} else {
+			level_select_name(num, name, sizeof(name));
+			snprintf(line, sizeof(line), "- %-8s -", name);
+			draw_text_centered(_option_bitmap, 134, line, &_menu2_white);
+		}
 		option_screen_present(first);
 		first = false;
 		const int keys = option_screen_wait_key();
 		if (keys & OPT_KEY_BACK) {
-			num = -1;
-			break;
+			option_screen_close();
+			return -1;
 		}
 		if (keys & OPT_KEY_FIRE) {
 			break;
 		}
+		const int count = LEVEL_SELECT_COUNT - first_num;
 		if (keys & (OPT_KEY_LEFT | OPT_KEY_UP)) {
-			num = (num + LEVEL_SELECT_COUNT - 1) % LEVEL_SELECT_COUNT;
+			num = first_num + (num - first_num + count - 1) % count;
 		} else if (keys & (OPT_KEY_RIGHT | OPT_KEY_DOWN)) {
-			num = (num + 1) % LEVEL_SELECT_COUNT;
+			num = first_num + (num - first_num + 1) % count;
 		}
 	}
 	option_screen_close();
-	return num;
+	return (num == -1) ? LEVEL_SELECT_CONTINUE : num;
 }
 
 static const char *hd_mode_name(int mode) {

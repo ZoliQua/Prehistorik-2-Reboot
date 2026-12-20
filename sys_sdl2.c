@@ -1110,9 +1110,18 @@ static void test_input() {
 		enabled = getenv("BLUES_TEST_INPUT") ? atoi(getenv("BLUES_TEST_INPUT")) : 0;
 		start = SDL_GetTicks();
 	}
+	static uint32_t exit_ms;
+	if (!exit_ms) {
+		const char *e = getenv("BLUES_TEST_EXIT_MS");
+		exit_ms = e ? atoi(e) : 0xFFFFFFFF;
+	}
+	if (SDL_GetTicks() - start >= exit_ms) {
+		g_sys.input.quit = true;
+		return;
+	}
 	/* BLUES_TEST_KEYS="ms:key,..." presses each key for 150 ms (space, esc, 1-4, up, down, left, right) */
 	static const char *script;
-	if (enabled == 0 && !script) {
+	if (!script) {
 		script = getenv("BLUES_TEST_KEYS");
 		if (!script) {
 			script = "";
@@ -1162,15 +1171,6 @@ static void test_input() {
 		return;
 	}
 	const uint32_t t = SDL_GetTicks() - start;
-	static uint32_t exit_ms;
-	if (!exit_ms) {
-		const char *e = getenv("BLUES_TEST_EXIT_MS");
-		exit_ms = e ? atoi(e) : 0xFFFFFFFF;
-	}
-	if (t >= exit_ms) {
-		g_sys.input.quit = true;
-		return;
-	}
 	if (enabled == 2 && t >= 30000) { /* random explorer, biased to the right; BLUES_TEST_SEED */
 		static uint32_t seed, next_change;
 		if (!seed) {
