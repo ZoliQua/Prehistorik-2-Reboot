@@ -6,3 +6,4 @@
 /web/build/
 /web/dist/
 /web/third_party/libmodplug/
+__pycache__/
