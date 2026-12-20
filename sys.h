@@ -97,6 +97,7 @@ struct sys_t {
 	void	(*input_binding_text)(int action, char *key, int key_size, char *pad, int pad_size);
 	bool	(*input_capture)(int action); /* waits for a key or a button, false when cancelled (Esc) */
 	void	(*input_reset)();
+	bool	(*open_editor)(const char *data_path, int level); /* desktop: the level editor window, false if it cannot start */
 	void	(*set_fullscreen)(bool on);
 	bool	(*get_fullscreen)();
 	/* optional (may be 0): directory for the settings file, ends with '/'; storage_changed is

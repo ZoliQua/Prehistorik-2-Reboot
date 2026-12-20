@@ -55,15 +55,21 @@ blues: main.o mixer.o sys_sdl2.o util.o xbr.o hd.o game_bb.o game_ja.o game_p2.o
 
 # the macOS application bundle (APP=path/to/Prehistorik 2.app)
 APP ?= ../Prehistorik 2.app
-app: blues
+pre2-editor: mac/editor/main.m mac/editor/server.c mac/editor/server.h
+	$(CC) -O2 -fobjc-arc -Wall -o $@ mac/editor/main.m mac/editor/server.c -framework Cocoa -framework WebKit
+
+editor-page:
+	./web/build_editor.sh
+
+app: blues pre2-editor editor-page
 	./mac/bundle.sh "$(APP)"
 
 web:
 	./web/build.sh
 
 clean:
-	rm -f $(OBJS) $(DEPS) *.o *.d
+	rm -f $(OBJS) $(DEPS) *.o *.d pre2-editor
 
-.PHONY: app web clean
+.PHONY: app web editor-page clean
 
 -include $(DEPS)

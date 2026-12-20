@@ -39,3 +39,5 @@ aside h2 span { color: var(--accent); text-transform: none; letter-spacing: 0; }
 footer { padding: 4px 14px; background: var(--panel); border-top: 1px solid var(--line); color: var(--dim);
   font: 12px ui-monospace, Menlo, monospace; min-height: 24px; }
 #drop[hidden] { display: none; }
+/* inside the macOS app: no file import, download or link to the browser game */
+body.native #download, body.native header a, body.native #drop .btn { display: none; }

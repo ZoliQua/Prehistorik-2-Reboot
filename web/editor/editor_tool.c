@@ -13,6 +13,7 @@
 extern const uint8_t *palettes_tbl[];
 extern const uint8_t light_palette_data[];
 extern const uint8_t spr_size_tbl[];
+extern const uint8_t spr_offs_tbl[];
 
 struct options_t g_options;
 static void ed_print_log(FILE *fp, const char *s) {
@@ -52,4 +53,9 @@ EMSCRIPTEN_KEEPALIVE const uint8_t *ed_palette(int level, int light) {
 
 EMSCRIPTEN_KEEPALIVE const uint8_t *ed_sprite_sizes() {
 	return spr_size_tbl;
+}
+
+/* the x offset of the sprites' anchor (p2/level.c: level_draw_objects) */
+EMSCRIPTEN_KEEPALIVE const uint8_t *ed_sprite_offsets() {
+	return spr_offs_tbl;
 }

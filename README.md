@@ -4,7 +4,7 @@
 
 A faithful, reverse-engineered port of **Prehistorik 2** (Titus, 1993) for **macOS** and the **browser** (WebAssembly), with an optional **HD renderer**, level select and settings, built on the [blues](https://github.com/cyxx/blues) engine reimplementation.
 
-![version](https://img.shields.io/badge/version-0.2.0-blue)
+![version](https://img.shields.io/badge/version-0.3.0-blue)
 ![license](https://img.shields.io/badge/license-see%20LICENSE-lightgrey)
 ![C](https://img.shields.io/badge/C-99-00599C?logo=c&logoColor=white)
 ![SDL2](https://img.shields.io/badge/SDL-2-1d4f91)
@@ -42,7 +42,7 @@ A faithful, reverse-engineered port of **Prehistorik 2** (Titus, 1993) for **mac
   HD mode, immortality, fullscreen, screen width (320 / 400 / 432 widescreen) and `CONTROLS`.
 - **Save and continue**: the game is saved at the start of every level; `LEVEL SELECT > CONTINUE` resumes it with the score, lives and club.
 - **Remappable controls**: one key and one controller button for every action (left, right, up, down, fire, jump, look, pause). The arrows, Space/Return and Esc always work in the menus; Back/Select on a controller is Esc.
-- **Level viewer and editor** in the browser: every level with zoom and pan, objects, tile painting; the game plays the edited level.
+- **Level viewer and editor**, in the browser and in the macOS app (`SETTINGS > EDITOR`): every level with zoom and pan, tile painting, moving items, monsters, platforms and the start position; the game plays the edited level.
 - **macOS app** bundle and a **browser** version (keyboard, gamepad, settings saved in IndexedDB).
 - Hidden extras of the original: the developers' photos (Ctrl+Alt+E on the game over screen), the credits (Ctrl+Alt+W), F1/F2.
 
@@ -119,12 +119,14 @@ Each entry keeps its original 1× image; the renderer uses it only when the pixe
 
 ## 🗺️ Level viewer and editor
 
-Open `web/dist/editor/` (the `pályák` link on the game page). It reads the same game files as the browser game (or asks for the folder).
+- **macOS app**: `SETTINGS > EDITOR > OPEN` in the game, or `open -a "Prehistorik 2" --args --editor`. The editor opens in a window of its own (`pre2-editor`, WebKit) and reads and saves the app's data folder directly through a server on 127.0.0.1 (writes need the window's random token and are limited to `LEVELx.EDT`).
+- **Browser**: `web/dist/editor/` (the `pályák` link on the game page). It reads the same game files as the browser game (or asks for the folder).
+
 
 - every level, normal or light palette; zoom (wheel, pinch, `+`/`-`, `0` = whole level, `1`/`2`/`4`) and pan (drag, arrows, trackpad);
 - items, monsters, platforms, gates (with their destination) and the start position, drawn over the map; the cell, tile and its attributes under the cursor;
-- tools: pan (`V`), paint (`B`, right click picks), pick (`I`), start position (`S`), undo / redo (`Cmd/Ctrl+Z`), PNG of the whole level;
-- **save into the game**: writes `LEVELx.EDT`, the uncompressed level file, which the engine loads instead of `LEVELx.SQZ`; **download** gives the same file for the macOS app (put it in the data folder); **original** removes it.
+- tools: pan (`V`), paint (`B`, right click picks), pick (`I`), move objects (`M`: drag an item, monster or platform, Shift snaps to the 16-pixel grid, arrows move the selected one by 1 pixel, Shift+arrows by 16), start position (`S`), undo / redo (`Cmd/Ctrl+Z`), PNG of the whole level;
+- **save into the game**: writes `LEVELx.EDT`, the uncompressed level file, which the engine loads instead of `LEVELx.SQZ` (at the next start of that level); in the browser, **download** gives the same file; **original** removes it.
 
 ## 🔍 Faithfulness to the original
 
@@ -141,7 +143,7 @@ The reverse engineering notes live outside this repository (the disassembly cont
 | `third_party/` | stb_image / stb_image_write (PNG) |
 | `tools/hdpack/` | HD pack builder (Python, Upscayl) |
 | `web/` | WebAssembly backend (`src/`), page (`shell/`) and level editor (`editor/`) |
-| `mac/` | macOS app bundle scripts |
+| `mac/` | macOS app bundle scripts, `mac/editor/` the level editor window and its local server |
 | `bb/`, `ja/` | Blues Brothers and Jukebox Adventure (upstream, unchanged) |
 
 ## 🧪 Testing

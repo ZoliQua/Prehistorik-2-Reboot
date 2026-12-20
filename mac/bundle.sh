@@ -13,6 +13,11 @@ for l in $(otool -L "$C/MacOS/pre2" | awk '/\/opt\/homebrew/ {print $1}'); do
 	[ -f "$C/Frameworks/$name" ] || cp "$l" "$C/Frameworks/$name"
 	install_name_tool -change "$l" "@executable_path/../Frameworks/$name" "$C/MacOS/pre2" 2>/dev/null
 done
+# the level editor: its window (pre2-editor) and its page (web/editor, built by web/build_editor.sh)
+cp "$HERE/pre2-editor" "$C/MacOS/pre2-editor"
+rm -rf "$C/Resources/editor"
+mkdir -p "$C/Resources/editor"
+cp "$HERE"/web/dist/editor/{index.html,editor.js,editor.css,editor_wasm.js,editor_wasm.wasm} "$C/Resources/editor/"
 cp "$HERE/mac/launcher.sh" "$C/MacOS/launcher.sh"
 chmod +x "$C/MacOS/launcher.sh"
 codesign --force --deep -s - "$APP"

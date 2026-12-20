@@ -427,6 +427,7 @@ enum {
 	SETTING_FULLSCREEN,
 	SETTING_WIDTH,
 	SETTING_CONTROLS,
+	SETTING_EDITOR,
 	SETTING_COUNT
 };
 
@@ -527,11 +528,14 @@ void do_settings_screen() {
 					snprintf(line, sizeof(line), "WIDTH      %-4s", "-");
 				}
 				break;
+			case SETTING_EDITOR:
+				snprintf(line, sizeof(line), "EDITOR     %-4s", g_sys.open_editor ? "OPEN" : "-");
+				break;
 			case SETTING_CONTROLS:
 				snprintf(line, sizeof(line), "CONTROLS   %-4s", (g_sys.input_actions && g_sys.input_actions() > 0) ? "SET" : "-");
 				break;
 			}
-			draw_text_centered(_option_bitmap, 115 + i * 14, line, row == i ? &_menu2_yellow : &_menu2_white);
+			draw_text_centered(_option_bitmap, 113 + i * 13, line, row == i ? &_menu2_yellow : &_menu2_white);
 		}
 
 		option_screen_present(first);
@@ -568,6 +572,13 @@ void do_settings_screen() {
 						++i;
 					}
 					_settings.width = widths[(i + (dir > 0 ? 1 : 2)) % 3];
+				}
+				break;
+			case SETTING_EDITOR:
+				if ((keys & OPT_KEY_FIRE) && g_sys.open_editor) {
+					/* port: the level editor window; the game loads an edited level at its next start */
+					g_sys.open_editor(g_options.data_path, g_vars.level_num);
+					_settings.fullscreen = g_sys.get_fullscreen ? g_sys.get_fullscreen() : false;
 				}
 				break;
 			case SETTING_CONTROLS:

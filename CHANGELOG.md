@@ -2,6 +2,13 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org).
 
+## [0.3.0] - 2026-12-20
+
+### Added
+- Level editor: move items, monsters and platforms (drag, Shift snaps to the tile grid, arrows nudge, undo).
+- Level editor in the macOS app: `SETTINGS > EDITOR` opens a WebKit window (`pre2-editor`) that edits the app's data folder through a local server; `--editor` in the launcher.
+- `web/build_editor.sh` builds only the editor page.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

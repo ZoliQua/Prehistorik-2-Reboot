@@ -6,6 +6,8 @@
 
 const $ = (id) => document.getElementById(id);
 const DATA_DIR = '/data';
+// in the macOS app (mac/editor) the page is served from the app's data folder: ?native=<token>
+const NATIVE = new URLSearchParams(location.search).get('native');
 // p2/level.c: level_height_tbl, the map height in tiles (the map is always 256 tiles wide)
 const LEVEL_HEIGHTS = [0x31, 0x68, 0x31, 0x2D, 0x80, 0x80, 0x80, 0x56, 0x6E, 0x0C, 0x18, 0x33, 0x33, 0x26, 0xAD, 0x54];
 const MAX_GATES = 20, MAX_COLUMNS = 15, MAX_BONUSES = 80, MAX_ITEMS = 70, MAX_PLATFORMS = 16;
@@ -20,6 +22,8 @@ const state = {
   union: null,      // UNION.SQZ
   sprites: null,    // SPRITES.SQZ
   sprSizes: null,
+  sprOffsets: null,
+  selected: null,   // the object being moved: { kind, obj }
   layout: null,     // offsets inside raw
   objects: null,
   palette: null,    // 16 [r,g,b]
@@ -41,6 +45,7 @@ const levelName = (n) => (n < 10 ? `LEVEL ${n + 1}` : `SECRET ${n - 9}`);
 
 // ---------------------------------------------------------------- files
 function syncfs(populate) {
+  if (NATIVE) return Promise.resolve();
   return new Promise((res, rej) => mod.FS.syncfs(populate, (e) => (e ? rej(e) : res())));
 }
 function findFile(name) {
@@ -95,7 +100,7 @@ function parseLevel(raw, level) {
   const monsterAttr = p;
   while (p < raw.length && raw[p] < 50 && raw[p] > 0) {
     const len = raw[p];
-    objects.monsters.push({ offset: p, type: raw[p + 1] & 0x7F, spr: u16(raw, p + 2), energy: raw[p + 5],
+    objects.monsters.push({ offset: p, xo: p + 9, yo: p + 11, type: raw[p + 1] & 0x7F, spr: u16(raw, p + 2), energy: raw[p + 5],
       x: u16(raw, p + 9), y: u16(raw, p + 11) });
     p += len;
   }
@@ -109,11 +114,11 @@ function parseLevel(raw, level) {
   p += 256; // tile attributes 3
   for (let i = 0; i < MAX_ITEMS; ++i, p += 7) {
     const spr = u16(raw, p + 4);
-    if (spr !== 0xFFFF) objects.items.push({ offset: p, x: u16(raw, p), y: u16(raw, p + 2), spr: spr - itemsOff + 53 });
+    if (spr !== 0xFFFF) objects.items.push({ offset: p, xo: p, yo: p + 2, x: u16(raw, p), y: u16(raw, p + 2), spr: spr - itemsOff + 53 });
   }
   for (let i = 0; i < MAX_PLATFORMS; ++i, p += 15) {
     const spr = u16(raw, p + 4);
-    if (spr !== 0xFFFF) objects.platforms.push({ offset: p, x: u16(raw, p), y: u16(raw, p + 2), spr: spr - itemsOff + 53 });
+    if (spr !== 0xFFFF) objects.platforms.push({ offset: p, xo: p, yo: p + 2, x: u16(raw, p), y: u16(raw, p + 2), spr: spr - itemsOff + 53 });
   }
   for (const m of objects.monsters) { // p2/level.c: load_level_data_fix_monsters_spr_num
     if (itemsOff === 0xFFFF || m.spr === 0xFFFF) continue;
@@ -229,7 +234,7 @@ function loadLevel(level) {
   state.objects = objects;
   state.palette = vgaPalette(level, state.light);
   state.spriteCache.clear();
-  state.undo = []; state.redo = [];
+  state.undo = []; state.redo = []; state.selected = null;
   buildTiles();
   buildMap();
   fitView();
@@ -317,20 +322,32 @@ function label(ctx, z, text, x, y, color) {
   ctx.restore();
 }
 
+// the rectangle of an object's sprite, as p2/level.c level_draw_objects places it:
+// the bottom at y, the anchor at spr_offs_tbl from the left
+function objectRect(o) {
+  const img = spriteImage(o.spr);
+  const w = img ? img.width : 16, h = img ? img.height : 16;
+  const ax = (img && state.sprOffsets && o.spr >= 0 && o.spr < SPR_COUNT) ? state.sprOffsets[o.spr * 2] : (w >> 1);
+  return { img, x: o.x - ax, y: o.y - h, w, h };
+}
+const OBJECT_KINDS = [
+  { list: 'items', color: '#ffd040', text: (o) => `#${o.spr}`, name: 'tárgy' },
+  { list: 'platforms', color: '#40c0ff', text: () => 'platform', name: 'platform' },
+  { list: 'monsters', color: '#ff5050', text: (o) => `type ${o.type}`, name: 'szörny' },
+];
+
 function drawObjects(ctx, z) {
   const o = state.objects;
-  // sprites are drawn with their bottom centre at the object position, as the game does
-  const put = (spr, x, y, color, text) => {
-    const img = spriteImage(spr);
-    if (img) ctx.drawImage(img, x - (img.width >> 1), y - img.height);
-    const w = img ? img.width : 16, h = img ? img.height : 16;
-    ctx.strokeStyle = color; ctx.lineWidth = 1 / z;
-    ctx.strokeRect(x - (w >> 1), y - h, w, h);
-    label(ctx, z, text, x - (w >> 1), y - h - 2, color);
-  };
-  for (const it of o.items) put(it.spr, it.x, it.y, '#ffd040', `#${it.spr}`);
-  for (const p of o.platforms) put(p.spr, p.x, p.y, '#40c0ff', 'platform');
-  for (const m of o.monsters) put(m.spr, m.x, m.y, '#ff5050', `type ${m.type}`);
+  for (const k of OBJECT_KINDS) {
+    for (const obj of o[k.list]) {
+      const r = objectRect(obj);
+      if (r.img) ctx.drawImage(r.img, r.x, r.y);
+      const sel = state.selected && state.selected.obj === obj;
+      ctx.strokeStyle = sel ? '#ffffff' : k.color; ctx.lineWidth = (sel ? 2 : 1) / z;
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+      label(ctx, z, k.text(obj), r.x, r.y - 2, sel ? '#ffffff' : k.color);
+    }
+  }
   ctx.lineWidth = 2 / z;
   for (const g of o.gates) {
     const ex = (g.enter & 255) * TILE, ey = (g.enter >> 8) * TILE;
@@ -362,6 +379,10 @@ function setCell(mx, my, t) {
 }
 function applyChanges(list, forward) {
   for (const c of (forward ? list : [...list].reverse())) {
+    if (c.kind === 'obj') {
+      setObjectPos(c.obj, forward ? c.x : c.ox, forward ? c.y : c.oy);
+      continue;
+    }
     if (c.kind === 'start') {
       w16(state.raw, state.layout.startX, forward ? c.x : c.ox);
       w16(state.raw, state.layout.startY, forward ? c.y : c.oy);
@@ -372,6 +393,38 @@ function applyChanges(list, forward) {
   }
   draw(); updateSaveState();
 }
+function setObjectPos(obj, x, y) {
+  obj.x = Math.max(0, Math.min(0xFFFF, Math.round(x)));
+  obj.y = Math.max(0, Math.min(0xFFFF, Math.round(y)));
+  w16(state.raw, obj.xo, obj.x);
+  w16(state.raw, obj.yo, obj.y);
+}
+function objectAt(p) {
+  // the topmost first: monsters are drawn last
+  for (let i = OBJECT_KINDS.length - 1; i >= 0; --i) {
+    const k = OBJECT_KINDS[i], list = state.objects[k.list];
+    for (let j = list.length - 1; j >= 0; --j) {
+      const r = objectRect(list[j]);
+      if (p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h) return { kind: k, obj: list[j] };
+    }
+  }
+  return null;
+}
+function nudgeSelected(dx, dy) {
+  const obj = state.selected.obj;
+  const c = { kind: 'obj', obj, ox: obj.x, oy: obj.y, x: obj.x + dx, y: obj.y + dy };
+  state.undo.push([c]); state.redo = [];
+  applyChanges([c], true);
+  showObjectInfo();
+}
+function showObjectInfo() {
+  const s = state.selected;
+  if (!s) return;
+  const o = s.obj;
+  $('info').textContent = `${s.kind.name}   sprite #${o.spr}${o.type !== undefined ? `  type ${o.type}` : ''}` +
+    `${o.energy !== undefined ? `  energia ${o.energy}` : ''}\npozíció ${o.x}, ${o.y}\ncella   ${o.x >> 4}, ${o.y >> 4}`;
+}
+
 function undo() { const s = state.undo.pop(); if (s) { applyChanges(s, false); state.redo.push(s); } }
 function redo() { const s = state.redo.pop(); if (s) { applyChanges(s, true); state.undo.push(s); } }
 function pickTile(t) {
@@ -381,11 +434,13 @@ function pickTile(t) {
 }
 function setTool(t) {
   state.tool = t;
+  if (t !== 'move') state.selected = null;
   document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
-  view.style.cursor = t === 'pan' ? 'grab' : 'crosshair';
+  view.style.cursor = t === 'pan' ? 'grab' : t === 'move' ? 'move' : 'crosshair';
 }
 
 let drag = null;
+let moving = null;
 view.addEventListener('pointerdown', (ev) => {
   if (!state.raw) return;
   view.setPointerCapture(ev.pointerId);
@@ -397,6 +452,17 @@ view.addEventListener('pointerdown', (ev) => {
   }
   if (!cell) return;
   if (ev.button === 2 || state.tool === 'pick') { pickTile(state.raw[cell.my * 256 + cell.mx]); return; }
+  if (state.tool === 'move') {
+    const hit = objectAt(toMap(ev));
+    state.selected = hit;
+    if (hit) {
+      const p = toMap(ev);
+      moving = { obj: hit.obj, px: p.x, py: p.y, ox: hit.obj.x, oy: hit.obj.y };
+      showObjectInfo();
+    }
+    draw();
+    return;
+  }
   if (state.tool === 'start') {
     const L = state.layout;
     const c = { kind: 'start', x: cell.x, y: cell.y, ox: u16(state.raw, L.startX), oy: u16(state.raw, L.startY) };
@@ -417,13 +483,31 @@ view.addEventListener('pointermove', (ev) => {
     draw();
     return;
   }
+  if (moving) {
+    const p = toMap(ev);
+    let x = moving.ox + (p.x - moving.px), y = moving.oy + (p.y - moving.py);
+    if (ev.shiftKey) { x = Math.round(x / 16) * 16; y = Math.round(y / 16) * 16; } // Shift: on the tile grid
+    setObjectPos(moving.obj, x, y);
+    showObjectInfo();
+    draw();
+    return;
+  }
   const cell = cellAt(ev);
-  state.hover = cell;
+  state.hover = state.tool === 'move' ? null : cell;
   if (stroke && cell) setCell(cell.mx, cell.my, state.tile);
-  showInfo(cell);
+  if (state.tool !== 'move' || !state.selected) showInfo(cell);
   draw();
 });
 const endPointer = () => {
+  if (moving) {
+    const o = moving.obj;
+    if (o.x !== moving.ox || o.y !== moving.oy) {
+      state.undo.push([{ kind: 'obj', obj: o, ox: moving.ox, oy: moving.oy, x: o.x, y: o.y }]);
+      state.redo = [];
+    }
+    moving = null;
+    updateSaveState();
+  }
   if (drag) { drag = null; setTool(state.tool); }
   if (stroke) { if (stroke.length) { state.undo.push(stroke); state.redo = []; } stroke = null; updateSaveState(); }
 };
@@ -483,14 +567,23 @@ function updateSaveState() {
   $('undo').disabled = !state.undo.length;
   $('redo').disabled = !state.redo.length;
 }
+// the macOS app's server writes LEVELx.EDT into the data folder
+async function nativeRequest(method, name, body) {
+  const r = await fetch(`/data/${name}`, { method, body, headers: { 'X-Pre2-Token': NATIVE } });
+  if (!r.ok) throw new Error(`${method} ${name}: ${r.status}`);
+}
 async function save() {
   const ch = levelChar(state.level);
+  if (NATIVE) {
+    try { await nativeRequest('PUT', `LEVEL${ch}.EDT`, state.raw); } catch (e) { status(`Nem sikerült menteni: ${e.message}`); return; }
+  }
   mod.FS.writeFile(`${DATA_DIR}/LEVEL${ch}.EDT`, state.raw);
   await syncfs(false);
   state.original = state.raw.slice();
   state.edited = true;
   updateSaveState();
-  status(`Mentve: LEVEL${ch}.EDT (a böngészős játék ezt tölti be)`);
+  status(NATIVE ? `Mentve: LEVEL${ch}.EDT a data mappába (a játék a pálya következő indításakor ezt tölti be)`
+    : `Mentve: LEVEL${ch}.EDT (a böngészős játék ezt tölti be)`);
 }
 function download(name, bytes, type) {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
@@ -501,6 +594,9 @@ function download(name, bytes, type) {
 async function revert() {
   const ch = levelChar(state.level);
   const path = findFile(`LEVEL${ch}.EDT`);
+  if (NATIVE) {
+    try { await nativeRequest('DELETE', `LEVEL${ch}.EDT`); } catch (e) { status(`Nem sikerült: ${e.message}`); return; }
+  }
   if (path) { mod.FS.unlink(path); await syncfs(false); }
   loadLevel(state.level);
   status(`Az eredeti LEVEL${ch}.SQZ van használatban`);
@@ -545,6 +641,12 @@ function initUi() {
     else if (k === 'b') setTool('paint');
     else if (k === 'i') setTool('pick');
     else if (k === 's') setTool('start');
+    else if (k === 'm') setTool('move');
+    else if (k === 'escape') { state.selected = null; draw(); }
+    else if (state.selected && k.startsWith('arrow')) {
+      const d = ev.shiftKey ? 16 : 1;
+      nudgeSelected(k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0);
+    }
     else if (k === 'arrowleft') { state.ox -= step; draw(); }
     else if (k === 'arrowright') { state.ox += step; draw(); }
     else if (k === 'arrowup') { state.oy -= step; draw(); }
@@ -571,6 +673,8 @@ function start() {
   state.sprites = unpack('SPRITES.SQZ');
   const p = mod.ccall('ed_sprite_sizes', 'number', [], []);
   state.sprSizes = mod.HEAPU8.slice(p, p + SPR_COUNT * 2);
+  const q = mod.ccall('ed_sprite_offsets', 'number', [], []);
+  state.sprOffsets = mod.HEAPU8.slice(q, q + SPR_COUNT * 2);
   resizeCanvas();
   const want = parseInt(new URLSearchParams(location.search).get('level') || '1', 10) - 1;
   const level = want >= 0 && want < 16 ? want : 0;
@@ -583,8 +687,19 @@ function start() {
   setTool('pan');
   mod = await createPre2Editor({ print: () => {}, printErr: (t) => console.warn(t) });
   mod.FS.mkdir(DATA_DIR);
-  mod.FS.mount(mod.IDBFS, {}, DATA_DIR);
-  await syncfs(true);
-  window.__editor = { state, mod };
+  if (NATIVE) {
+    // the files the editor reads, from the app's data folder
+    document.body.classList.add('native');
+    const names = await (await fetch('/api/files')).json();
+    const want = names.filter((n) => /^(LEVEL[1-9A-G]\.(SQZ|EDT)|UNION\.SQZ|SPRITES\.SQZ)$/i.test(n));
+    await Promise.all(want.map(async (n) => {
+      const r = await fetch(`/data/${n}`);
+      if (r.ok) mod.FS.writeFile(`${DATA_DIR}/${n.toUpperCase()}`, new Uint8Array(await r.arrayBuffer()));
+    }));
+  } else {
+    mod.FS.mount(mod.IDBFS, {}, DATA_DIR);
+    await syncfs(true);
+  }
+  window.__editor = { state, mod, changed };
   start();
 })();

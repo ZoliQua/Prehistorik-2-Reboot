@@ -980,6 +980,56 @@ static bool sdl2_input_capture(int action) {
 	}
 }
 
+/* --- the level editor window (mac/editor), a separate process of the app --- */
+
+#include <limits.h>
+#include <spawn.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <signal.h>
+
+extern char **environ;
+static pid_t _editor_pid;
+
+static bool sdl2_open_editor(const char *data_path, int level) {
+	if (_editor_pid > 0) {
+		int status;
+		if (waitpid(_editor_pid, &status, WNOHANG) == 0) {
+			return true; /* already open */
+		}
+		_editor_pid = 0;
+	}
+	char *base = SDL_GetBasePath(); /* Contents/Resources/ in the app, the executable's folder otherwise */
+	if (!base) {
+		return false;
+	}
+	char exe[2048];
+	static const char *candidates[] = { "../MacOS/pre2-editor", "pre2-editor", 0 };
+	bool found = false;
+	for (int i = 0; candidates[i] && !found; ++i) {
+		snprintf(exe, sizeof(exe), "%s%s", base, candidates[i]);
+		found = access(exe, X_OK) == 0;
+	}
+	SDL_free(base);
+	if (!found || !data_path) {
+		fprintf(stderr, "Level editor not found\n");
+		return false;
+	}
+	char data[2048], level_arg[32];
+	char resolved[PATH_MAX];
+	snprintf(data, sizeof(data), "--datapath=%s", realpath(data_path, resolved) ? resolved : data_path);
+	snprintf(level_arg, sizeof(level_arg), "--level=%d", level);
+	char *argv[] = { exe, data, level_arg, 0 };
+	if (posix_spawn(&_editor_pid, exe, 0, 0, argv, environ) != 0) {
+		_editor_pid = 0;
+		return false;
+	}
+	if (sdl2_get_fullscreen()) { /* the editor opens in a window of its own */
+		sdl2_set_fullscreen(false);
+	}
+	return true;
+}
+
 static void sdl2_input_reset() {
 	memcpy(_keys, _default_keys, sizeof(_keys));
 	memcpy(_buttons, _default_buttons, sizeof(_buttons));
@@ -1589,6 +1639,7 @@ struct sys_t g_sys = {
 	.input_binding_text = sdl2_input_binding_text,
 	.input_capture = sdl2_input_capture,
 	.input_reset = sdl2_input_reset,
+	.open_editor = sdl2_open_editor,
 	.set_fullscreen = sdl2_set_fullscreen,
 	.get_fullscreen = sdl2_get_fullscreen,
 	.get_pref_path = sdl2_get_pref_path,

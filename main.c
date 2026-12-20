@@ -164,6 +164,7 @@ int main(int argc, char *argv[]) {
 		}
 	}
 #endif
+	g_options.data_path = data_path;
 	struct game_t *game = detect_game(data_path);
 	if (!game) {
 		fprintf(stdout, "No data files found\n");
