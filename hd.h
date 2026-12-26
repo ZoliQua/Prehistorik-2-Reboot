@@ -52,6 +52,19 @@ bool hd_pack_lookup(char kind, const uint8_t *idx, int w, int h, int pitch, cons
 /* same with the hash given (kind 'c') */
 bool hd_pack_lookup_hash(char kind, uint64_t hash, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, uint32_t *dst, int dst_pitch);
 
+/* the lookup in two steps: hd_pack_match compares with the small reference images only, then
+ * hd_pack_copy decodes the HD image of the matched atlas. Copying many matches grouped by atlas
+ * decodes each HD image once (a sprite sheet of a level whose palette has no atlas of its own
+ * matches in the atlases of several levels). */
+struct hd_match_t {
+	int pos;   /* entry */
+	int atlas;
+	int k;     /* brightness, 8.8 fixed point */
+};
+bool hd_pack_match(char kind, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, struct hd_match_t *m);
+bool hd_pack_match_hash(char kind, uint64_t hash, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, struct hd_match_t *m);
+bool hd_pack_copy(const struct hd_match_t *m, uint32_t *dst, int dst_pitch);
+
 /* --- composition of a frame from the pack, with xBR where the pack has nothing --- */
 
 struct hd_tile_rec_t {

@@ -383,6 +383,43 @@ static void sdl2_set_screen_palette(const uint8_t *colors, int offset, int count
 	}
 }
 
+enum { HD_SPRITE_PAD = 2 };
+
+/* xBR of one sprite of a sheet into pixels (pitch W), tmp and tmp2 sized for the biggest sprite */
+static void upscale_sprite(const struct spritesheet_t *sheet, const SDL_Rect *r, const uint32_t *argb, uint32_t *pixels, int W, uint32_t *tmp, uint32_t *tmp2) {
+	const int S = _hd;
+	enum { PAD = HD_SPRITE_PAD };
+	const int sw = r->w + 2 * PAD, sh = r->h + 2 * PAD;
+	memset(tmp, 0, sw * sh * sizeof(uint32_t));
+	for (int y = 0; y < sh; ++y) {
+		int sy = y - PAD;
+		if (sheet->tiles) {
+			sy = MAX(0, MIN(sy, r->h - 1));
+		} else if (sy < 0 || sy >= r->h) {
+			continue;
+		}
+		const uint8_t *src = sheet->data + (r->y + sy) * sheet->w + r->x;
+		for (int x = 0; x < sw; ++x) {
+			int sx = x - PAD;
+			if (sheet->tiles) {
+				sx = MAX(0, MIN(sx, r->w - 1));
+			} else if (sx < 0 || sx >= r->w) {
+				continue;
+			}
+			tmp[y * sw + x] = argb[src[sx]];
+		}
+	}
+	hd_scale(tmp, sw, sh, sw, tmp2, sw * S, S);
+	for (int y = 0; y < r->h * S; ++y) {
+		memcpy(pixels + (r->y * S + y) * W + r->x * S, tmp2 + (y + S * PAD) * sw * S + S * PAD, r->w * S * sizeof(uint32_t));
+	}
+}
+
+static int compare_match_atlas(const void *a, const void *b) {
+	const struct hd_match_t *p = (const struct hd_match_t *)a, *q = (const struct hd_match_t *)b;
+	return (p->atlas != q->atlas) ? (p->atlas - q->atlas) : ((p->k >> 16) - (q->k >> 16));
+}
+
 /* HD: build the 2x texture of a sheet, each sprite upscaled on its own with a transparent border */
 static void build_hd_sheet(struct spritesheet_t *sheet) {
 	uint8_t pal[256 * 3];
@@ -417,48 +454,47 @@ static void build_hd_sheet(struct spritesheet_t *sheet) {
 		max_w = MAX(max_w, sheet->r[n].w);
 		max_h = MAX(max_h, sheet->r[n].h);
 	}
-	enum { PAD = 2 };
+	enum { PAD = HD_SPRITE_PAD };
 	const int tw = max_w + 2 * PAD, th = max_h + 2 * PAD;
 	uint32_t *tmp = (uint32_t *)malloc(tw * th * sizeof(uint32_t));
 	uint32_t *tmp2 = (uint32_t *)malloc(tw * th * S * S * sizeof(uint32_t));
 	if (!pixels || !tmp || !tmp2) {
 		print_error("Failed to allocate HD sprite buffers");
 	}
+	/* pack: the matches first (reference images only), copied below grouped by atlas so that
+	 * each big HD image is decoded once for the whole sheet */
+	struct hd_match_t *matches = 0;
+	int matches_count = 0;
+	if (_hd_mode == HD_MODE_PACK && !sheet->tiles) {
+		matches = (struct hd_match_t *)malloc(sheet->count * sizeof(struct hd_match_t));
+	}
 	for (int n = 0; n < sheet->count; ++n) {
 		const SDL_Rect *r = &sheet->r[n];
 		if (r->w <= 0 || r->h <= 0) {
 			continue;
 		}
-		if (_hd_mode == HD_MODE_PACK && !sheet->tiles) {
+		if (matches) {
 			const uint8_t *idx = sheet->data + r->y * sheet->w + r->x;
-			if (hd_pack_lookup('s', idx, r->w, r->h, sheet->w, argb, sheet->color_key, pixels + r->y * S * W + r->x * S, W)) {
+			struct hd_match_t *m = &matches[matches_count];
+			if (hd_pack_match('s', idx, r->w, r->h, sheet->w, argb, sheet->color_key, m)) {
+				m->k |= n << 16; /* the sprite, k is at most 260 */
+				++matches_count;
 				continue;
 			}
 		}
-		const int sw = r->w + 2 * PAD, sh = r->h + 2 * PAD;
-		memset(tmp, 0, sw * sh * sizeof(uint32_t));
-		for (int y = 0; y < sh; ++y) {
-			int sy = y - PAD;
-			if (sheet->tiles) {
-				sy = MAX(0, MIN(sy, r->h - 1));
-			} else if (sy < 0 || sy >= r->h) {
-				continue;
-			}
-			const uint8_t *src = sheet->data + (r->y + sy) * sheet->w + r->x;
-			for (int x = 0; x < sw; ++x) {
-				int sx = x - PAD;
-				if (sheet->tiles) {
-					sx = MAX(0, MIN(sx, r->w - 1));
-				} else if (sx < 0 || sx >= r->w) {
-					continue;
-				}
-				tmp[y * sw + x] = argb[src[sx]];
+		upscale_sprite(sheet, r, argb, pixels, W, tmp, tmp2);
+	}
+	if (matches) {
+		qsort(matches, matches_count, sizeof(struct hd_match_t), compare_match_atlas);
+		for (int i = 0; i < matches_count; ++i) {
+			struct hd_match_t m = matches[i];
+			const SDL_Rect *r = &sheet->r[m.k >> 16];
+			m.k &= 0xFFFF;
+			if (!hd_pack_copy(&m, pixels + r->y * S * W + r->x * S, W)) {
+				upscale_sprite(sheet, r, argb, pixels, W, tmp, tmp2); /* the HD image cannot be read */
 			}
 		}
-		hd_scale(tmp, sw, sh, sw, tmp2, sw * S, S);
-		for (int y = 0; y < r->h * S; ++y) {
-			memcpy(pixels + (r->y * S + y) * W + r->x * S, tmp2 + (y + S * PAD) * sw * S + S * PAD, r->w * S * sizeof(uint32_t));
-		}
+		free(matches);
 	}
 	free(tmp);
 	free(tmp2);

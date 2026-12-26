@@ -2,6 +2,11 @@
 
 All notable changes are documented here. The project follows [Semantic Versioning](https://semver.org).
 
+## [0.4.2] - 2026-12-26
+
+### Fixed
+- HD pack: the game no longer seems to freeze at a level end (seen at the end of level 2). A pack lookup used to decode the big HD image of every atlas it compared with. When the cache was full and a sprite matched no atlas, each sprite decoded several 56 MB images again. The comparison now uses the small reference images only. A sprite sheet decodes each matched HD image once, grouped by atlas. If an HD image cannot be read, the sprite falls back to xBR.
+
 ## [0.4.1] - 2026-12-20
 
 ### Fixed

@@ -292,6 +292,39 @@ bool hd_pack_loaded() {
 	return _pack.loaded;
 }
 
+/* the decoded atlases are kept under these budgets, the least recently used go first. The small
+ * reference images are what a lookup compares against; the big HD image of an atlas is decoded only
+ * when one of its entries matches, so probing the atlases of the other palettes stays cheap. */
+enum { REF_MEMORY = 256 << 20, HD_MEMORY = 512 << 20 };
+
+static void evict(struct atlas_t *keep, bool hd, size_t budget) {
+	for (;;) {
+		size_t total = 0;
+		int lru = -1;
+		for (int i = 0; i < _pack.atlases_count; ++i) {
+			const struct atlas_t *b = &_pack.atlases[i];
+			if (hd ? (b->hd != 0) : (b->ref != 0)) {
+				total += hd ? (size_t)b->hd_w * b->hd_h * 4 : (size_t)b->ref_w * b->ref_h * 4;
+				if (b != keep && (lru < 0 || b->last_used < _pack.atlases[lru].last_used)) {
+					lru = i;
+				}
+			}
+		}
+		if (total < budget || lru < 0) {
+			break;
+		}
+		struct atlas_t *v = &_pack.atlases[lru];
+		if (hd) {
+			stbi_image_free(v->hd);
+			v->hd = 0;
+		} else {
+			stbi_image_free(v->ref);
+			v->ref = 0;
+		}
+	}
+}
+
+/* the atlas with its reference image decoded, or 0 */
 static struct atlas_t *get_atlas(int id) {
 	if (id < 0 || id >= _pack.atlases_count) {
 		return 0;
@@ -303,32 +336,11 @@ static struct atlas_t *get_atlas(int id) {
 	static uint32_t clock;
 	a->last_used = ++clock;
 	if (!a->ref) {
-		/* keep the decoded atlases under ATLAS_MEMORY, the least recently used go first */
-		enum { ATLAS_MEMORY = 512 << 20 };
-		for (;;) {
-			size_t total = 0;
-			int lru = -1;
-			for (int i = 0; i < _pack.atlases_count; ++i) {
-				const struct atlas_t *b = &_pack.atlases[i];
-				if (b->hd) {
-					total += (size_t)b->hd_w * b->hd_h * 4 + (size_t)b->ref_w * b->ref_h * 4;
-					if (b != a && (lru < 0 || b->last_used < _pack.atlases[lru].last_used)) {
-						lru = i;
-					}
-				}
-			}
-			if (total < ATLAS_MEMORY || lru < 0) {
-				break;
-			}
-			stbi_image_free(_pack.atlases[lru].ref);
-			stbi_image_free(_pack.atlases[lru].hd);
-			_pack.atlases[lru].ref = _pack.atlases[lru].hd = 0;
-		}
+		evict(a, false, REF_MEMORY);
 		int n;
 		a->ref = stbi_load(a->ref_path, &a->ref_w, &a->ref_h, &n, 4);
-		a->hd = stbi_load(a->hd_path, &a->hd_w, &a->hd_h, &n, 4);
-		if (!a->ref || !a->hd || a->hd_w != a->ref_w * _pack.pack_scale || a->hd_h != a->ref_h * _pack.pack_scale) {
-			fprintf(stderr, "HD pack: cannot use atlas '%s'\n", a->hd_path);
+		if (!a->ref) {
+			fprintf(stderr, "HD pack: cannot use atlas '%s'\n", a->ref_path);
 			a->failed = true;
 			return 0;
 		}
@@ -336,7 +348,24 @@ static struct atlas_t *get_atlas(int id) {
 	return a;
 }
 
-static bool lookup_entry(const struct entry_t *e, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, uint32_t *dst, int dst_pitch);
+/* the HD image of an atlas whose reference image is decoded */
+static const uint8_t *get_atlas_hd(struct atlas_t *a) {
+	if (!a->hd) {
+		evict(a, true, HD_MEMORY);
+		int n;
+		a->hd = stbi_load(a->hd_path, &a->hd_w, &a->hd_h, &n, 4);
+		if (!a->hd || a->hd_w != a->ref_w * _pack.pack_scale || a->hd_h != a->ref_h * _pack.pack_scale) {
+			fprintf(stderr, "HD pack: cannot use atlas '%s'\n", a->hd_path);
+			stbi_image_free(a->hd);
+			a->hd = 0;
+			a->failed = true;
+		}
+	}
+	return a->hd;
+}
+
+static int match_entry(const struct entry_t *e, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key);
+static bool copy_entry(const struct entry_t *e, int k, uint32_t *dst, int dst_pitch);
 
 bool hd_pack_lookup(char kind, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, uint32_t *dst, int dst_pitch) {
 	if (!_pack.loaded) {
@@ -345,24 +374,63 @@ bool hd_pack_lookup(char kind, const uint8_t *idx, int w, int h, int pitch, cons
 	return hd_pack_lookup_hash(kind, hd_hash(idx, w, h, pitch), idx, w, h, pitch, pal, key, dst, dst_pitch);
 }
 
-bool hd_pack_lookup_hash(char kind, uint64_t hash, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, uint32_t *dst, int dst_pitch) {
+bool hd_pack_match(char kind, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, struct hd_match_t *m) {
+	return _pack.loaded && hd_pack_match_hash(kind, hd_hash(idx, w, h, pitch), idx, w, h, pitch, pal, key, m);
+}
+
+bool hd_pack_match_hash(char kind, uint64_t hash, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, struct hd_match_t *m) {
 	if (!_pack.loaded) {
 		return false;
 	}
-	int pos = -1;
-	const struct entry_t *e;
-	while ((e = table_find(hash, kind, &pos)) != 0) {
-		if (e->w == w && e->h == h && lookup_entry(e, idx, w, h, pitch, pal, key, dst, dst_pitch)) {
-			return true;
+	/* the entries of one picture differ by palette (one atlas per level): the atlas of the last
+	 * match is tried first, it is the right one for every picture drawn with the same palette */
+	static int last_atlas[256];
+	static bool last_init;
+	if (!last_init) {
+		for (int i = 0; i < 256; ++i) {
+			last_atlas[i] = -1;
+		}
+		last_init = true;
+	}
+	int *last = &last_atlas[(uint8_t)kind];
+	for (int pass = (*last >= 0) ? 0 : 1; pass < 2; ++pass) {
+		int pos = -1;
+		const struct entry_t *e;
+		while ((e = table_find(hash, kind, &pos)) != 0) {
+			if ((pass == 0) != (e->atlas == *last) || e->w != w || e->h != h) {
+				continue;
+			}
+			const int k = match_entry(e, idx, w, h, pitch, pal, key);
+			if (k >= 0) {
+				*last = e->atlas;
+				m->pos = pos;
+				m->atlas = e->atlas;
+				m->k = k;
+				return true;
+			}
 		}
 	}
 	return false;
 }
 
-static bool lookup_entry(const struct entry_t *e, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, uint32_t *dst, int dst_pitch) {
+bool hd_pack_copy(const struct hd_match_t *m, uint32_t *dst, int dst_pitch) {
+	if (!_pack.loaded || m->pos < 0 || m->pos >= _pack.table_size || !_pack.table[m->pos].used) {
+		return false;
+	}
+	return copy_entry(&_pack.table[m->pos], m->k, dst, dst_pitch);
+}
+
+bool hd_pack_lookup_hash(char kind, uint64_t hash, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key, uint32_t *dst, int dst_pitch) {
+	struct hd_match_t m;
+	return hd_pack_match_hash(kind, hash, idx, w, h, pitch, pal, key, &m) && hd_pack_copy(&m, dst, dst_pitch);
+}
+
+/* compares an entry with the picture on screen using the reference image only: the brightness
+ * factor (8.8 fixed point) if it matches, or -1 */
+static int match_entry(const struct entry_t *e, const uint8_t *idx, int w, int h, int pitch, const uint32_t *pal, int key) {
 	struct atlas_t *a = get_atlas(e->atlas);
 	if (!a || e->x + w > a->ref_w || e->y + h > a->ref_h) {
-		return false;
+		return -1;
 	}
 	/* the colours on screen must be the reference ones, or all of them darker by the same factor */
 	int sum_screen = 0, sum_ref = 0;
@@ -372,12 +440,12 @@ static bool lookup_entry(const struct entry_t *e, const uint8_t *idx, int w, int
 			const uint8_t c = idx[y * pitch + x];
 			if (c == key) {
 				if (r[3] != 0) {
-					return false;
+					return -1;
 				}
 				continue;
 			}
 			if (r[3] != 255) {
-				return false;
+				return -1;
 			}
 			const uint32_t p = pal[c];
 			sum_screen += ((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255);
@@ -386,7 +454,7 @@ static bool lookup_entry(const struct entry_t *e, const uint8_t *idx, int w, int
 	}
 	const int k = (sum_ref == 0) ? 256 : (sum_screen * 256 + sum_ref / 2) / sum_ref; /* 8.8 fixed point */
 	if (k > 260) {
-		return false;
+		return -1;
 	}
 	for (int y = 0; y < h; ++y) {
 		const uint8_t *r = a->ref + ((e->y + y) * a->ref_w + e->x) * 4;
@@ -403,11 +471,25 @@ static bool lookup_entry(const struct entry_t *e, const uint8_t *idx, int w, int
 			};
 			for (int i = 0; i < 3; ++i) {
 				if (d[i] < -6 || d[i] > 6) {
-					return false;
+					return -1;
 				}
 			}
 		}
 	}
+	return k;
+}
+
+/* the HD picture of a matched entry, (w * scale) x (h * scale) premultiplied ARGB */
+static bool copy_entry(const struct entry_t *e, int k, uint32_t *dst, int dst_pitch) {
+	struct atlas_t *a = get_atlas(e->atlas);
+	if (!a) {
+		return false;
+	}
+	const uint8_t *hd = get_atlas_hd(a);
+	if (!hd) {
+		return false;
+	}
+	const int w = e->w, h = e->h;
 	/* copy, box-filtered down from the pack scale to the screen scale */
 	const int f = _pack.pack_scale / _pack.scale;
 	const int kk = (k > 256) ? 256 : k;
@@ -415,7 +497,7 @@ static bool lookup_entry(const struct entry_t *e, const uint8_t *idx, int w, int
 		for (int x = 0; x < w * _pack.scale; ++x) {
 			int acc[4] = { 0, 0, 0, 0 };
 			for (int j = 0; j < f; ++j) {
-				const uint8_t *s = a->hd + (((e->y * _pack.pack_scale) + y * f + j) * a->hd_w + e->x * _pack.pack_scale + x * f) * 4;
+				const uint8_t *s = hd + (((e->y * _pack.pack_scale) + y * f + j) * a->hd_w + e->x * _pack.pack_scale + x * f) * 4;
 				for (int i = 0; i < f; ++i, s += 4) {
 					const int alpha = s[3];
 					acc[0] += s[0] * alpha;
